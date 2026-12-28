@@ -11,7 +11,8 @@ import java.util.Locale
 object CaptureRepository {
 
     private const val TAG = "CaptureRepo"
-    private const val CAPTURE_DIR = "SWUpdater/capture"
+    private const val CAPTURE_DIR = "capture"
+    private const val LEGACY_CAPTURE_DIR = "SWUpdater/capture"
 
     private val gson = GsonBuilder()
         .setPrettyPrinting()
@@ -338,8 +339,25 @@ object CaptureRepository {
         return 0
     }
 
-    private fun getCaptureDir(context: Context): File {
-        return File(FileUtil.getCaptureBaseDir(context), CAPTURE_DIR)
+    fun getCaptureDir(context: Context): File {
+        val dir = File(FileUtil.getCaptureBaseDir(context), CAPTURE_DIR)
+        migrateLegacyCaptures(context, dir)
+        return dir
+    }
+
+    /** 把旧版重复路径 SWUpdater/SWUpdater/capture 中的历史抓取文件迁移到新目录 */
+    private fun migrateLegacyCaptures(context: Context, newDir: File) {
+        val legacy = File(FileUtil.getCaptureBaseDir(context), LEGACY_CAPTURE_DIR)
+        if (!legacy.exists() || legacy.absolutePath == newDir.absolutePath) return
+        val files = legacy.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
+        if (files.isEmpty()) return
+        if (!newDir.exists()) newDir.mkdirs()
+        for (f in files) {
+            val target = File(newDir, f.name)
+            if (!target.exists() && f.renameTo(target)) {
+                AppLog.i(TAG, "已迁移历史抓取文件: ${f.name}")
+            }
+        }
     }
 
     private fun getAppVersion(context: Context): String {

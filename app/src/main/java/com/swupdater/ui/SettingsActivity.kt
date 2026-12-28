@@ -445,32 +445,24 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
             Preference(context).apply {
                 key = "pref_capture_open_dir"
                 title = "打开抓取数据目录"
-                summary = "查看已导出的 JSON 配置文件"
+                summary = "查看已导出的 JSON 配置文件（Download/SWUpdater/capture）"
                 isEnabled = isRooted
                 setOnPreferenceClickListener {
-                    // 使用 CaptureRepository 的路径逻辑，确保与实际存储位置一致
-                    val captureDir = com.swupdater.capture.CaptureRepository.getCaptureHistory(requireContext())
-                        .firstOrNull()?.filePath?.let { java.io.File(it).parentFile }
-                        ?: run {
-                            // 降级：直接使用应用专属目录
-                            val baseDir = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
-                                    ?: context.filesDir
-                            } else {
-                                @Suppress("DEPRECATION")
-                                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                            }
-                            java.io.File(baseDir, "SWUpdater/capture")
-                        }
+                    val captureDir = java.io.File(
+                        com.swupdater.capture.CaptureRepository.getCaptureDir(requireContext()).absolutePath
+                    )
                     if (!captureDir.exists()) captureDir.mkdirs()
                     try {
-                        // 使用 SAF 打开文档树
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                            setDataAndType(
-                                android.provider.MediaStore.Files.getContentUri("external"),
-                                "*/*"
-                            )
-                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        val relPath = captureDir.absolutePath
+                            .substringAfter(android.os.Environment.getExternalStorageDirectory().absolutePath)
+                            .trimStart('/')
+                        val treeUri = android.provider.DocumentsContract.buildTreeDocumentUri(
+                            "com.android.externalstorage.documents",
+                            "primary:$relPath"
+                        )
+                        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, treeUri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         startActivity(intent)
                     } catch (_: Exception) {
