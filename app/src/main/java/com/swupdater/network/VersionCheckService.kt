@@ -1,4 +1,4 @@
-﻿package com.swupdater.network
+package com.swupdater.network
 
 import android.content.Context
 import androidx.preference.PreferenceManager
@@ -6,7 +6,6 @@ import com.swupdater.model.VersionInfo
 import com.swupdater.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jsoup.Jsoup
 
 /**
  * 版本检测服务（v6）
@@ -43,14 +42,6 @@ class VersionCheckService {
         .dns(NetworkUtil.Ipv4PreferredDns())
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
-
-    private val fallbackClient = okhttp3.OkHttpClient.Builder()
-        .dns(NetworkUtil.Ipv4PreferredDns())
-        .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -132,12 +123,7 @@ class VersionCheckService {
      * 1. 短链返回 HTML 页面，JS 中有 location.href = "http://dn.qpyou.cn/smon/smon_919_xxx.apk"
      * 2. 直接就是 APK 直链
      */
-    private fun resolveApkUrl(url: String): String? {
-        if (url.endsWith(".apk", ignoreCase = true)) {
-            AppLog.d(TAG, "URL 直接是 APK 链接: $url")
-            return url
-        }
-
+    private fun fetchShortLinkPage(url: String): Pair<Boolean, String?> {
         try {
             val request = okhttp3.Request.Builder()
                 .url(url)
@@ -147,33 +133,44 @@ class VersionCheckService {
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     AppLog.w(TAG, "请求失败: HTTP ${response.code}")
-                    return null
+                    return false to null
                 }
-
-                val body = response.body?.string() ?: return null
-                AppLog.d(TAG, "页面内容长度: ${body.length}")
-
-                val patterns = listOf(
-                    Regex("""location\.href\s*=\s*["']([^"']*\.apk[^"']*)["']"""),
-                    Regex("""window\.location\s*=\s*["']([^"']*\.apk[^"']*)["']"""),
-                    Regex("""(https?://dn\.qpyou\.cn/[^\s"'<>]+\.apk)"""),
-                    Regex("""(https?://[^\s"'<>]+\.apk)"""),
-                    Regex("""<a\s[^>]*href=["']([^"']*\.apk[^"']*)["']""", RegexOption.IGNORE_CASE)
-                )
-
-                for (pattern in patterns) {
-                    pattern.find(body)?.groupValues?.get(1)?.let {
-                        AppLog.d(TAG, "从页面提取 APK 链接: $it")
-                        return ensureHttps(it)
-                    }
-                }
-
-                AppLog.w(TAG, "页面中未找到 APK 下载链接")
+                val body = response.body?.string()
+                AppLog.d(TAG, "页面内容长度: ${body?.length ?: 0}")
+                return true to body
             }
         } catch (e: Exception) {
             AppLog.e(TAG, "解析下载页失败: ${e.message}")
+            return false to null
         }
+    }
+
+    private fun parseApkUrlFromPage(body: String): String? {
+        val patterns = listOf(
+            Regex("""location\.href\s*=\s*["']([^"']*\.apk[^"']*)["']"""),
+            Regex("""window\.location\s*=\s*["']([^"']*\.apk[^"']*)["']"""),
+            Regex("""(https?://dn\.qpyou\.cn/[^\s"'<>]+\.apk)"""),
+            Regex("""(https?://[^\s"'<>]+\.apk)"""),
+            Regex("""<a\s[^>]*href=["']([^"']*\.apk[^"']*)["']""", RegexOption.IGNORE_CASE)
+        )
+
+        for (pattern in patterns) {
+            pattern.find(body)?.groupValues?.get(1)?.let {
+                AppLog.d(TAG, "从页面提取 APK 链接: $it")
+                return ensureHttps(it)
+            }
+        }
+        AppLog.w(TAG, "页面中未找到 APK 下载链接")
         return null
+    }
+
+    private fun resolveApkUrl(url: String): String? {
+        if (url.endsWith(".apk", ignoreCase = true)) {
+            AppLog.d(TAG, "URL 直接是 APK 链接: $url")
+            return url
+        }
+        val (success, body) = fetchShortLinkPage(url)
+        return if (success && body != null) parseApkUrlFromPage(body) else null
     }
 
     private fun ensureHttps(url: String): String = NetworkUtil.normalizeUrl(url)
@@ -248,101 +245,75 @@ class VersionCheckService {
     /**
      * 日志模式：详细检测数据源并记录每个步骤的结果
      */
-    suspend fun checkAllSourcesWithDetails(context: Context? = null): List<SourceCheckDetail> {
+    suspend fun checkAllSourcesWithDetails(context: Context? = null): List<SourceCheckDetail> =
+        withContext(Dispatchers.IO) {
         AppLog.i(TAG, "===== 详细检测数据源 =====")
 
         val sourceUrl = getSourceUrl(context)
         val details = mutableListOf<SourceCheckDetail>()
 
-        // 步骤1：检测短链是否可访问
-        try {
-            AppLog.i(TAG, "[步骤1] 检测数据源URL: $sourceUrl")
-            val request = okhttp3.Request.Builder()
-                .url(sourceUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                .build()
-            okHttpClient.newCall(request).execute().use { response ->
-                val step1Success = response.isSuccessful
-                val step1Info = "HTTP ${response.code}, 大小: ${response.body?.contentLength() ?: "?"} 字节"
-                AppLog.i(TAG, "[步骤1] $step1Info")
-
-                details.add(SourceCheckDetail(
-                    sourceName = "数据源URL可访问性",
-                    success = step1Success,
-                    versionName = null,
-                    downloadUrl = null,
-                    error = if (step1Success) null else step1Info
-                ))
-            }
-        } catch (e: Exception) {
-            AppLog.e(TAG, "[步骤1] 访问失败: ${e.message}")
-            details.add(SourceCheckDetail(
-                sourceName = "数据源URL可访问性",
-                success = false,
-                versionName = null,
-                downloadUrl = null,
-                error = e.message
-            ))
-        }
+        // 步骤1：检测短链是否可访问（一次请求复用给后续步骤）
+        AppLog.i(TAG, "[步骤1] 检测数据源URL: $sourceUrl")
+        val (step1Success, pageBody) = fetchShortLinkPage(sourceUrl)
+        val step1Info = "大小: ${pageBody?.length ?: 0} 字节"
+        AppLog.i(TAG, "[步骤1] $step1Info")
+        details.add(SourceCheckDetail(
+            sourceName = "数据源URL可访问性",
+            success = step1Success,
+            versionName = null,
+            downloadUrl = null,
+            error = if (step1Success) null else "数据源URL访问失败"
+        ))
 
         // 步骤2：检测APK直链解析
-        try {
-            val apkUrl = resolveApkUrl(sourceUrl)
-            val step2Success = !apkUrl.isNullOrEmpty()
-            AppLog.i(TAG, "[步骤2] APK直链: ${apkUrl ?: "未获取到"}")
-
-            details.add(SourceCheckDetail(
-                sourceName = "APK直链解析",
-                success = step2Success,
-                versionName = null,
-                downloadUrl = apkUrl,
-                error = if (step2Success) null else "未能从页面解析出APK下载链接"
-            ))
-        } catch (e: Exception) {
-            details.add(SourceCheckDetail(
-                sourceName = "APK直链解析",
-                success = false,
-                versionName = null,
-                downloadUrl = null,
-                error = e.message
-            ))
-        }
+        val apkUrl: String? = if (pageBody != null) {
+            try {
+                parseApkUrlFromPage(pageBody).also {
+                    AppLog.i(TAG, "[步骤2] APK直链: ${it ?: "未获取到"}")
+                }
+            } catch (e: Exception) {
+                AppLog.e(TAG, "[步骤2] 解析失败: ${e.message}")
+                null
+            }
+        } else null
+        details.add(SourceCheckDetail(
+            sourceName = "APK直链解析",
+            success = !apkUrl.isNullOrEmpty(),
+            versionName = null,
+            downloadUrl = apkUrl,
+            error = if (!apkUrl.isNullOrEmpty()) null else "未能从页面解析出APK下载链接"
+        ))
 
         // 步骤3：版本号提取
-        try {
-            val apkUrl = resolveApkUrl(sourceUrl)
-            val versionName = if (!apkUrl.isNullOrEmpty()) extractVersionFromApkUrl(apkUrl) else null
-            val step3Success = !versionName.isNullOrEmpty()
-            AppLog.i(TAG, "[步骤3] 版本号: ${versionName ?: "未提取到"}")
+        val versionName = apkUrl?.let { extractVersionFromApkUrl(it) }
+        val step3Success = !versionName.isNullOrEmpty()
+        AppLog.i(TAG, "[步骤3] 版本号: ${versionName ?: "未提取到"}")
+        details.add(SourceCheckDetail(
+            sourceName = "版本号提取",
+            success = step3Success,
+            versionName = versionName,
+            downloadUrl = null,
+            error = if (step3Success) null else "未能从APK文件名中提取版本号"
+        ))
 
-            details.add(SourceCheckDetail(
-                sourceName = "版本号提取",
-                success = step3Success,
+        // 步骤4：完整结果（复用已解析的直链与版本号）
+        val result = if (!apkUrl.isNullOrEmpty() && !versionName.isNullOrEmpty()) {
+            VersionInfo(
                 versionName = versionName,
-                downloadUrl = null,
-                error = if (step3Success) null else "未能从APK文件名中提取版本号"
-            ))
-        } catch (e: Exception) {
-            details.add(SourceCheckDetail(
-                sourceName = "版本号提取",
-                success = false,
-                versionName = null,
-                downloadUrl = null,
-                error = e.message
-            ))
-        }
-
-        // 步骤4：完整结果
-        val result = checkLatestVersion(context)
+                downloadUrl = apkUrl,
+                fileSize = fetchApkFileSize(apkUrl),
+                downloadChannels = DownloadChannels.CHANNELS
+            )
+        } else null
         details.add(SourceCheckDetail(
             sourceName = "最终结果",
-            success = result != null && result.versionName.isNotEmpty(),
+            success = result != null,
             versionName = result?.versionName,
             downloadUrl = result?.downloadUrl,
             error = if (result != null) null else "版本检查失败"
         ))
 
-        return details
+        return@withContext details
     }
 
     data class SourceCheckDetail(

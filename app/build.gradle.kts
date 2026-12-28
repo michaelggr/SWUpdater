@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
@@ -35,7 +35,9 @@ android {
         ?: project.findProperty("KEY_PASSWORD") as? String ?: ""
 
     signingConfigs {
-        if (keystorePath.isNotEmpty() && keystorePwd.isNotEmpty()) {
+        if (keystorePath.isNotEmpty() && keystorePwd.isNotEmpty() &&
+            keyAliasVal.isNotEmpty() && keyPwd.isNotEmpty()
+        ) {
             create("release") {
                 storeFile = file(keystorePath)
                 storePassword = keystorePwd
@@ -47,14 +49,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // 有签名配置时使用，否则用 debug 签名
+            // 仅当完整凭据存在时签名；绝不用 debug 签名冒充 release
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false
@@ -80,6 +81,12 @@ android {
     lint {
         abortOnError = false
         checkReleaseBuilds = false
+        // 由 BouncyCastle 依赖 jar 内部类触发，非项目代码；项目 TLS 由 OkHttp/系统证书链校验
+        disable += "TrustAllX509TrustManager"
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     // 打包配置：排除冲突文件
@@ -106,7 +113,7 @@ android {
 
 dependencies {
     // AndroidX Core
-    implementation("androidx.core:core-ktx:1.12.0")
+    implementation("androidx.core:core-ktx:1.13.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
@@ -121,22 +128,18 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
-    // OkHttp + Jsoup (网页解析)
+    // OkHttp (网页解析)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jsoup:jsoup:1.17.2")
 
     // Gson
     implementation("com.google.code.gson:gson:2.10.1")
 
-    // DataStore
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
-
     // WorkManager
     implementation("androidx.work:work-runtime-ktx:2.9.0")
 
-    // 游戏配置抓取功能依赖
-    implementation("org.bouncycastle:bcprov-jdk18on:1.78")
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.78")
+    // 游戏配置抓取功能依赖（jdk15to18 面向 Java 8 / 低版本 Android，兼容性优于 jdk18on）
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.78")
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.78")
     implementation("org.msgpack:msgpack-core:0.9.8")
     // 使用必要的 Netty 模块而非全部引入
     implementation("io.netty:netty-buffer:4.1.108.Final")
@@ -148,4 +151,7 @@ dependencies {
     implementation("io.netty:netty-handler:4.1.108.Final")
     implementation("io.netty:netty-resolver:4.1.108.Final")
     implementation("io.netty:netty-transport:4.1.108.Final")
+
+    // 单元测试
+    testImplementation("junit:junit:4.13.2")
 }

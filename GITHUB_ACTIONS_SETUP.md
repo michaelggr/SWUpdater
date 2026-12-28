@@ -1,63 +1,46 @@
-﻿﻿# GitHub Actions 自动构建签名设置
+# GitHub Actions 自动构建签名设置
 
-## 步骤
+## ⚠️ 关于旧签名密钥泄露
 
-### 1. 设置 GitHub Secrets
+旧版本仓库曾提交 `keystore_base64.txt` 与明文口令，该密钥**已视为泄露**：
 
-在你的 GitHub 仓库中设置以下 Secrets：
+1. 用 `keytool` 生成新的 release keystore，并离线妥善保存 `.jks` 文件；
+2. 新密钥无法覆盖安装旧密钥签名的 APK，需安排用户卸载重装或过渡方案；
+3. 若仓库曾推送到远端，需用 `git filter-repo` / BFG 清理历史中的 `keystore_base64.txt` 与旧口令，再更新远端；
+4. 不要再把 `.jks`、Base64 文本或口令写入任何被 Git 跟踪的文件。
 
-**仓库路径**：`Settings → Secrets and variables → Actions → Secrets → New repository secret`
+## 1. 设置 GitHub Secrets
+
+在仓库 `Settings → Secrets and variables → Actions → Secrets → New repository secret` 添加：
 
 | Secret 名称 | 值 |
 | --- | --- |
-| `KEYSTORE_BASE64` | `keystore_base64.txt` 文件的内容 |
-| `KEYSTORE_PASSWORD` | `***REMOVED***` |
-| `KEY_ALIAS` | `swupdater` |
-| `KEY_PASSWORD` | `***REMOVED***` |
+| `KEYSTORE_BASE64` | 新 `.jks` 文件的 Base64 内容（`base64 -w0 release.jks`） |
+| `KEYSTORE_PASSWORD` | 新 keystore 密码 |
+| `KEY_ALIAS` | 新 key 别名 |
+| `KEY_PASSWORD` | 新 key 密码 |
 
-### 2. 触发 Release 构建
+4 项必须全部配置；缺失时 Release 工作流会直接失败，不会用 debug 签名冒充发布包。
 
-#### 方式一：推送 Tag（推荐）
+## 2. 本地签名（可选）
 
-```bash
-# 创建并推送 tag
-git tag -a v2.8.0 -m "Release v2.8.0"
-git push origin v2.8.0
+在本地 `local.properties`（已被 `.gitignore` 忽略，勿提交）添加：
+
+```properties
+# KEYSTORE_PATH removed (rotated 2026-12-28)
+KEYSTORE_PASSWORD=你的密码
+KEY_ALIAS=你的别名
+KEY_PASSWORD=你的密码
 ```
 
-#### 方式二：手动触发
+`KEYSTORE_PATH` 相对于 `app` 模块目录解析；也可改用同名环境变量。
 
-1. 访问仓库 → Actions → 选择 "Release" workflow
-2. 点击 "Run workflow"
-3. 输入版本号（如 `2.8.0`）
-4. 点击绿色 "Run workflow" 按钮
+## 3. 触发 Release 构建
 
-### 3. 查看构建结果
+- 推送 `v*` tag（如 `v2.8.4`），或
+- Actions → "Release" → "Run workflow" → 输入版本号
 
-- 构建成功后，访问仓库 → Releases
-- 会自动生成带 APK 附件的 Release
+## 4. 工作流说明
 
----
-
-## 签名信息
-
-- **Keystore 文件**：`release.jks`（Base64 编码在 `keystore_base64.txt`）
-- **Keystore 密码**：`***REMOVED***`
-- **Key 别名**：`swupdater`
-- **Key 密码**：`***REMOVED***`
-
----
-
-## 工作流说明
-
-项目已有两个 GitHub Actions 工作流：
-
-### `build.yml`（CI 构建）
-- 触发条件：推送到 `main` 分支或 PR
-- 构建 Debug APK
-- 上传 Artifact 供测试
-
-### `release.yml`（发布构建）
-- 触发条件：推送 `v*` tag 或手动触发
-- 构建 Release APK（带签名）
-- 自动创建 GitHub Release
+- `build.yml`：推送到 `main` / PR 时构建 Debug APK 并上传 Artifact
+- `release.yml`：校验 Secrets 完整性后构建签名 Release APK，生成 changelog 并创建 GitHub Release

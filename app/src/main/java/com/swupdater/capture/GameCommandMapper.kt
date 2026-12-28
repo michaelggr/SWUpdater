@@ -1,4 +1,4 @@
-﻿package com.swupdater.capture
+package com.swupdater.capture
 
 import com.swupdater.capture.handler.ArtifactListHandler
 import com.swupdater.capture.handler.BattleDungeonResultHandler

@@ -1,0 +1,20 @@
+* text=auto
+
+*.kt text
+*.kts text
+*.java text
+*.xml text
+*.md text
+*.yml text
+*.yaml text
+*.properties text
+*.gradle text
+*.pro text
+*.py text
+
+*.jks binary
+*.keystore binary
+*.png binary
+*.jpg binary
+*.apk binary
+*.dex binary

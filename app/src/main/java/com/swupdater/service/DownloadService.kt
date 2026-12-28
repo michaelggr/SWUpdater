@@ -1,4 +1,4 @@
-﻿package com.swupdater.service
+package com.swupdater.service
 
 import android.app.*
 import android.content.Context
@@ -25,12 +25,21 @@ class DownloadService : Service() {
 
         const val EXTRA_DOWNLOAD_URL = "download_url"
         const val EXTRA_VERSION_NAME = "version_name"
+        const val EXTRA_VERIFY_ENABLED = "verify_enabled"
+        const val EXTRA_EXPECTED_SIZE = "expected_size"
+        const val EXTRA_EXPECTED_MD5 = "expected_md5"
+        const val EXTRA_EXPECTED_SHA256 = "expected_sha256"
 
         @Volatile
         var isDownloading = false
             private set
 
-        fun start(context: Context, url: String, versionName: String) {
+        fun start(
+            context: Context,
+            url: String,
+            versionName: String,
+            spec: DownloadManager.VerificationSpec = DownloadManager.VerificationSpec()
+        ) {
             if (isDownloading) {
                 AppLog.i(TAG, "已有下载任务进行中，跳过")
                 return
@@ -39,22 +48,20 @@ class DownloadService : Service() {
                 action = ACTION_START_DOWNLOAD
                 putExtra(EXTRA_DOWNLOAD_URL, url)
                 putExtra(EXTRA_VERSION_NAME, versionName)
+                putExtra(EXTRA_VERIFY_ENABLED, spec.enabled)
+                putExtra(EXTRA_EXPECTED_SIZE, spec.fileSize)
+                putExtra(EXTRA_EXPECTED_MD5, spec.md5)
+                putExtra(EXTRA_EXPECTED_SHA256, spec.sha256)
             }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun isWifiConnected(context: Context): Boolean {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val network = cm.activeNetwork ?: return false
-                val caps = cm.getNetworkCapabilities(network) ?: return false
-                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-            } else {
-                @Suppress("DEPRECATION")
-                val networkInfo = cm.activeNetworkInfo
-                networkInfo != null && networkInfo.isConnected &&
-                        networkInfo.type == ConnectivityManager.TYPE_WIFI
-            }
+            // minSdk=24 (Android 7.0) 起始终支持 NetworkCapabilities
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
         }
 
         private const val TAG = "DownloadSvc"
@@ -82,10 +89,16 @@ class DownloadService : Service() {
                     startForeground(NOTIFICATION_ID, initialNotification)
                 }
 
+                val spec = DownloadManager.VerificationSpec(
+                    enabled = intent.getBooleanExtra(EXTRA_VERIFY_ENABLED, true),
+                    fileSize = intent.getLongExtra(EXTRA_EXPECTED_SIZE, 0L),
+                    md5 = intent.getStringExtra(EXTRA_EXPECTED_MD5).orEmpty(),
+                    sha256 = intent.getStringExtra(EXTRA_EXPECTED_SHA256).orEmpty()
+                )
                 isDownloading = true
                 AppLog.section(TAG, "前台下载服务启动")
                 AppLog.i(TAG, "版本: $versionName, URL: ${url.take(80)}...")
-                startDownload(url, versionName)
+                startDownload(url, versionName, spec)
             }
             ACTION_CANCEL_DOWNLOAD -> {
                 DownloadManager.cancelDownload()
@@ -97,7 +110,7 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startDownload(url: String, versionName: String) {
+    private fun startDownload(url: String, versionName: String, spec: DownloadManager.VerificationSpec) {
         val cleared = FileUtil.clearDownloadCache(this)
         if (cleared > 0) {
             AppLog.i(TAG, "已清理 $cleared 个旧安装包")
@@ -105,7 +118,8 @@ class DownloadService : Service() {
 
         val targetFile = FileUtil.getApkFile(this, versionName)
         AppLog.i(TAG, "下载目标: ${targetFile.name}")
-        DownloadManager.startDownload(url, targetFile, serviceScope)
+        // 先清空旧进度，避免 collector 立即收到上一次下载的终态而误触发安装
+        DownloadManager.updateProgress(com.swupdater.model.DownloadProgress())
 
         progressJob?.cancel()
         progressJob = serviceScope.launch {
@@ -127,7 +141,9 @@ class DownloadService : Service() {
                         val rootAutoInstall = prefs.getBoolean("pref_root_auto_install", false)
                         val isRooted = RootInstallHelper.isDeviceRooted()
 
-                        if (rootAutoInstall && isRooted && progress.filePath.isNotEmpty()) {
+                        if (rootAutoInstall && isRooted && progress.filePath.isNotEmpty() &&
+                            DownloadManager.claimAutoInstall()
+                        ) {
                             AppLog.i(TAG, "Root 自动安装模式，开始静默安装")
                             DownloadNotificationHelper.updateProgress(this@DownloadService,
                                 progress.copy(state = DownloadState.INSTALLING))
@@ -160,14 +176,13 @@ class DownloadService : Service() {
                             stopSelf()
                         }
                     }
-                    DownloadState.DOWNLOADED,
                     DownloadState.FAILED,
                     DownloadState.VERIFY_FAILED -> {
                         isDownloading = false
                         if (progress.state == DownloadState.FAILED) {
                             AppLog.e(TAG, "下载失败")
-                        } else if (progress.state == DownloadState.VERIFY_FAILED) {
-                            AppLog.e(TAG, "校验失败")
+                        } else {
+                            AppLog.e(TAG, "校验失败，已保留安装包供排查")
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             stopForeground(STOP_FOREGROUND_DETACH)
@@ -181,6 +196,7 @@ class DownloadService : Service() {
                 }
             }
         }
+        DownloadManager.startDownload(url, targetFile, serviceScope, spec)
     }
 
     override fun onDestroy() {

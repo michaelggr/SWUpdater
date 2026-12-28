@@ -1,4 +1,4 @@
-﻿package com.swupdater.util
+package com.swupdater.util
 
 import android.content.Context
 import android.os.Build
@@ -123,13 +123,7 @@ object FileUtil {
      */
     fun hasAvailableSpace(context: Context, requiredBytes: Long): Boolean {
         val stat = android.os.StatFs(getDownloadDir(context).absolutePath)
-        val availableBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
-            stat.availableBytes
-        } else {
-            @Suppress("DEPRECATION")
-            stat.availableBlocks.toLong() * stat.blockSize.toLong()
-        }
-        return availableBytes > requiredBytes
+        return stat.availableBytes > requiredBytes
     }
 
     /**

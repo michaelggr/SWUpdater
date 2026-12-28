@@ -1,4 +1,4 @@
-﻿package com.swupdater.capture
+package com.swupdater.capture
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -36,9 +36,12 @@ class CaptureService : Service() {
         private const val ACTION_STOP = "com.swupdater.action.STOP_CAPTURE"
 
         private const val PREFS_NAME = "sw_updater_capture"
-        private const val PREF_CAPTURE_RUNNING = "capture_running"
         private const val PREF_AUTO_STOP = "capture_auto_stop"
         private const val PREF_KEEP_CERT = "capture_keep_cert"
+
+        // 自动停止策略：等到 HubUserLogin 后再留 8 秒收尾；若始终未收到登录包，最多等 90 秒
+        private const val LOGIN_GRACE_MS = 8_000L
+        private const val MAX_WAIT_LOGIN_MS = 90_000L
 
         @Volatile
         var isRunning = false
@@ -85,10 +88,13 @@ class CaptureService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var proxyServer: CaptureProxyServer? = null
-    private var parser: GameDataParser? = null
     private var captureJob: Job? = null
 
-    private val capturedData = java.util.concurrent.ConcurrentHashMap<String, Any?>()
+    private var capturedData = CaptureBuffer()
+    private var lastSavedVersion = -1
+    private var lastSavedPath: String? = null
+    @Volatile
+    private var hasLoginData = false
     @Volatile
     private var hasGameData = false
 
@@ -100,7 +106,7 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startCapture()
-            ACTION_STOP -> stopCapture()
+            ACTION_STOP -> stopCapture(saveData = true)
         }
         return START_NOT_STICKY
     }
@@ -139,7 +145,7 @@ class CaptureService : Service() {
                 CertificateManager.initialize(this@CaptureService)
 
                 // 安装 CA 证书到系统目录
-                if (!CertificateManager.isCaInstalledInSystem(this@CaptureService)) {
+                if (!CertificateManager.isCaInstalledInSystem()) {
                     val installed = CertificateManager.installCaToSystem(this@CaptureService)
                     if (!installed) {
                         AppLog.e(TAG, "CA 证书安装失败")
@@ -150,15 +156,10 @@ class CaptureService : Service() {
                     AppLog.i(TAG, "CA 证书安装成功")
                 }
 
-                // 初始化数据解析器
-                parser = GameDataParser().apply {
-                    onDataParsed = { command, data ->
-                        onGameDataParsed(command, data)
-                    }
-                }
-
-                // 启动代理服务器
-                proxyServer = CaptureProxyServer(8080, CertificateManager, parser!!).apply {
+                // 启动代理服务器（每条连接由代理内部创建独立解析器）
+                proxyServer = CaptureProxyServer(8080, CertificateManager) { command, data ->
+                    onGameDataParsed(command, data)
+                }.apply {
                     onGameTrafficDetected = { hostname ->
                         AppLog.d(TAG, "检测到游戏流量: $hostname")
                     }
@@ -196,17 +197,25 @@ class CaptureService : Service() {
                 Log.e(TAG, "抓取服务启动异常", e)
                 AppLog.e(TAG, "抓取服务启动异常: ${e.message}")
                 updateNotification("启动异常: ${e.message}")
-                stopCapture()
+                stopCapture(saveData = hasGameData)
             }
         }
     }
 
     private fun startMonitoring() {
+        var firstDataAt = 0L
         captureJob = serviceScope.launch {
             while (isActive) {
-                delay(5000)
-                if (hasGameData && isAutoStopEnabled(this@CaptureService)) {
-                    AppLog.i(TAG, "已捕获游戏数据，自动停止抓取")
+                delay(1000)
+                if (!isAutoStopEnabled(this@CaptureService)) continue
+                if (!hasGameData) continue
+                if (firstDataAt == 0L) firstDataAt = System.currentTimeMillis()
+                val elapsed = System.currentTimeMillis() - firstDataAt
+                // 优先等到 HubUserLogin 后再留 8 秒收尾；始终拿不到登录包时最多等 90 秒
+                val shouldStop = hasLoginData && elapsed >= LOGIN_GRACE_MS ||
+                        !hasLoginData && elapsed >= MAX_WAIT_LOGIN_MS
+                if (shouldStop) {
+                    AppLog.i(TAG, "已捕获游戏数据，自动停止抓取 (登录包=${hasLoginData}, 等待=${elapsed}ms)")
                     stopCapture(saveData = true)
                     break
                 }
@@ -217,10 +226,21 @@ class CaptureService : Service() {
     @Synchronized
     private fun onGameDataParsed(command: String, data: Map<String, Any?>) {
         hasGameData = true
-        capturedData[command] = data
+        capturedData.put(command, data)
+        if (command == "HubUserLogin") hasLoginData = true
 
         val summary = when (command) {
-            "HubUserLogin" -> "登录数据"
+            "HubUserLogin" -> {
+                val units = (data["unitCount"] as? Number)?.toInt()
+                val runes = (data["runeCount"] as? Number)?.toInt()
+                val artifacts = (data["artifactCount"] as? Number)?.toInt()
+                if (units != null && runes != null && artifacts != null) {
+                    "登录数据 (魔灵:$units 符文:$runes 遗物:$artifacts)"
+                } else {
+                    "登录数据"
+                }
+            }
+            "HiveAuthToken", "HiveUserMe", "HiveUserProfile", "HiveAuthIndex" -> "登录数据"
             "HubUnitList" -> "魔灵列表 (${(data["count"] as? Number)?.toInt() ?: "?"}个)"
             "HubUserRunes", "HubGetRuneList" -> "符文列表 (${(data["count"] as? Number)?.toInt() ?: "?"}个)"
             "HubGetArtifactList" -> "遗物列表 (${(data["count"] as? Number)?.toInt() ?: "?"}个)"
@@ -234,17 +254,39 @@ class CaptureService : Service() {
 
         // 更新悬浮窗状态
         CaptureOverlayService.updateStatus(this, CaptureOverlayService.STATUS_CAPTURING, "已抓取: $summary")
+
+        // 关键登录包到达后立刻增量落盘，避免进程被系统回收导致整次抓取丢失
+        if (command == "HubUserLogin") {
+            serviceScope.launch { saveCapturedData(finalSave = false) }
+        }
     }
 
-    private fun saveCapturedData() {
+    @Synchronized
+    private fun saveCapturedData(finalSave: Boolean = true) {
         if (capturedData.isEmpty()) return
+        val version = capturedData.version()
+        // 与增量落盘/停止落盘去重；内容有更新时仍会重新写盘
+        if (version == lastSavedVersion && lastSavedPath != null) {
+            if (finalSave) CaptureOverlayService.showSuccess(this, lastSavedPath!!)
+            return
+        }
 
+        val snapshot = capturedData.snapshot()
         val repository = CaptureRepository
-        val file = repository.saveCapture(this, capturedData.toMap())
-        if (file != null) {
-            AppLog.i(TAG, "抓取数据已保存: ${file.absolutePath}")
-            // 悬浮窗显示成功+分享按钮
-            CaptureOverlayService.showSuccess(this, file.absolutePath)
+        // 增量落盘写固定文件 capture_latest.json，避免多次登录包产生一堆时间戳文件
+        val file = repository.saveCapture(this, snapshot, if (finalSave) null else "capture_latest.json")
+        val exporterFile = repository.saveSwExporterCapture(this, snapshot)
+        val shareFile = exporterFile ?: file
+        if (shareFile != null) {
+            lastSavedVersion = version
+            lastSavedPath = shareFile.absolutePath
+            if (finalSave) {
+                AppLog.i(TAG, "抓取数据已保存: ${shareFile.absolutePath}")
+                // 悬浮窗显示成功+分享按钮
+                CaptureOverlayService.showSuccess(this, shareFile.absolutePath)
+            } else {
+                AppLog.i(TAG, "登录数据增量快照已保存: ${shareFile.absolutePath}")
+            }
         } else {
             AppLog.e(TAG, "抓取数据保存失败")
         }
@@ -279,7 +321,7 @@ class CaptureService : Service() {
         proxyServer = null
 
         if (!isKeepCertEnabled(this)) {
-            CertificateManager.uninstallCaFromSystem(this)
+            CertificateManager.uninstallCaFromSystem()
         }
 
         // 延迟隐藏悬浮窗（给用户时间查看结果和分享）
@@ -287,9 +329,10 @@ class CaptureService : Service() {
             CaptureOverlayService.hide(this)
         }
 
-        parser?.reset()
-        parser = null
-        capturedData.clear()
+        capturedData = CaptureBuffer()
+        lastSavedVersion = -1
+        lastSavedPath = null
+        hasLoginData = false
         hasGameData = false
         isRunning = false
 

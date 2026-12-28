@@ -1,4 +1,4 @@
-﻿package com.swupdater.ui
+package com.swupdater.ui
 
 import android.os.Bundle
 import android.widget.Toast
@@ -11,8 +11,6 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.swupdater.BuildConfig
 import com.swupdater.R
-import com.swupdater.model.DownloadChannel
-import com.swupdater.model.VersionInfo
 import com.swupdater.network.VersionCheckService
 import com.swupdater.util.AppLog
 import com.swupdater.util.AppInfoUtil
@@ -364,7 +362,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                 key = "pref_capture_cert_status"
                 title = "CA 证书状态"
                 summary = if (isRooted) {
-                    if (com.swupdater.capture.CertificateManager.isCaInstalledInSystem(requireContext())) {
+                    if (com.swupdater.capture.CertificateManager.isCaInstalledInSystem()) {
                         "CA 证书已安装到系统目录 ✓"
                     } else {
                         "CA 证书未安装，开始抓取时将自动安装"
@@ -394,8 +392,8 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                         ?: run {
                             // 降级：直接使用应用专属目录
                             val baseDir = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                context?.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
-                                    ?: context?.filesDir
+                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                                    ?: context.filesDir
                             } else {
                                 @Suppress("DEPRECATION")
                                 android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
@@ -503,13 +501,17 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                 title = "导出日志"
                 summary = "将日志导出到文件，便于分享和排查问题"
                 setOnPreferenceClickListener {
-                    AppLog.flushToFile(requireContext())
-                    val logFile = AppLog.getLogFile(requireContext())
-                    Toast.makeText(
-                        requireContext(),
-                        "日志已导出至: ${logFile.absolutePath}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                        AppLog.flushToFile(requireContext())
+                        withContext(Dispatchers.Main) {
+                            val logFile = AppLog.getLogFile(requireContext())
+                            Toast.makeText(
+                                requireContext(),
+                                "日志已导出至: ${logFile.absolutePath}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                     true
                 }
                 debugCategory.addPreference(this)
@@ -567,57 +569,6 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                     Toast.makeText(requireContext(), "日志已复制到剪贴板", Toast.LENGTH_SHORT).show()
                 }
                 .show()
-        }
-
-        /**
-         * 显示下载渠道选择对话框
-         */
-        private fun showDownloadChannelDialog(latestVersion: VersionInfo) {
-            val channels = latestVersion.downloadChannels
-            if (channels.isEmpty()) {
-                Toast.makeText(requireContext(), "没有可用的下载渠道", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            val channelNames = channels.map { it.name }.toTypedArray()
-
-            AlertDialog.Builder(requireContext())
-                .setTitle("选择下载渠道")
-                .setItems(channelNames) { _, which ->
-                    val selectedChannel = channels[which]
-                    startDownload(latestVersion, selectedChannel)
-                }
-                .show()
-        }
-
-        /**
-         * 根据选择的渠道开始下载
-         */
-        private fun startDownload(versionInfo: VersionInfo, channel: DownloadChannel) {
-            when (channel.type) {
-                DownloadChannel.ChannelType.OFFICIAL_WEB,
-                DownloadChannel.ChannelType.APP_STORE,
-                DownloadChannel.ChannelType.ACCELERATOR,
-                DownloadChannel.ChannelType.CUSTOM -> {
-                    // 打开渠道URL（应用市场等）
-                    try {
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(channel.url))
-                        requireActivity().startActivity(intent)
-                        Toast.makeText(requireContext(), "打开『${channel.name}』", Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        Toast.makeText(requireContext(), "打开渠道失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                DownloadChannel.ChannelType.APK_DIRECT -> {
-                    // 直接下载APK
-                    com.swupdater.service.DownloadService.start(
-                        requireContext(),
-                        versionInfo.downloadUrl,
-                        versionInfo.versionName
-                    )
-                    Toast.makeText(requireContext(), "从『${channel.name}』开始下载最新版本: ${versionInfo.versionName}", Toast.LENGTH_SHORT).show()
-                }
-            }
         }
 
         /**
@@ -681,12 +632,12 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                         return@launch
                     }
 
-                    val (latestVersion, releaseUrl) = result
+                    val (latestVersion, _) = result
 
                     if (latestVersion != currentVersion) {
                         // 有新版本
                         pref?.summary = "v$currentVersion → v$latestVersion 有新版本！"
-                        showUpdateDialog(currentVersion, latestVersion, releaseUrl)
+                        showUpdateDialog(currentVersion, latestVersion)
                     } else {
                         // 已是最新
                         pref?.summary = "v$currentVersion（已是最新版本）"
@@ -703,7 +654,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
         /**
          * 显示更新对话框，提供多个下载镜像
          */
-        private fun showUpdateDialog(currentVersion: String, latestVersion: String, releaseUrl: String?) {
+        private fun showUpdateDialog(currentVersion: String, latestVersion: String) {
             // 下载链接镜像列表 - 使用直接的 APK 下载地址
             val downloadMirrors = listOf(
                 "GitHub 下载" to "https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",

@@ -134,9 +134,10 @@ object DownloadNotificationHelper {
                     .build()
             }
             DownloadState.FAILED, DownloadState.VERIFY_FAILED -> {
+                val detail = if (progress.state == DownloadState.VERIFY_FAILED) "完整性校验失败，请重新下载" else "下载失败，请重试"
                 NotificationCompat.Builder(context, CHANNEL_ID)
                     .setContentTitle(context.getString(R.string.download_notification_title))
-                    .setContentText("下载失败，请重试")
+                    .setContentText(detail)
                     .setSmallIcon(android.R.drawable.stat_notify_error)
                     .setProgress(0, 0, false)
                     .setOngoing(false)

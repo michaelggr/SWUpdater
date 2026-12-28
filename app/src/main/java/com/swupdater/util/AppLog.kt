@@ -1,4 +1,4 @@
-﻿package com.swupdater.util
+package com.swupdater.util
 
 import android.content.Context
 import androidx.preference.PreferenceManager
@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileReader
 import java.io.FileWriter
 import java.io.PrintWriter
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -19,8 +20,10 @@ object AppLog {
 
     private val LOG_RETENTION_MS = LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000L
 
-    // 包含年份的完整时间格式，方便跨年排查问题
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    // SimpleDateFormat 非线程安全，使用 ThreadLocal 避免多线程写日志时输出错乱
+    private val dateFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+    }
 
     // 日志级别缩写映射，输出对齐更美观
     private val levelAbbrev = mapOf(
@@ -35,6 +38,9 @@ object AppLog {
 
     private val buffer = mutableListOf<LogEntry>()
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(LogEntry) -> Unit>()
+    private val flushLock = Any()
+    /** 记录上次已落盘的日志行，避免每次 flush 重复追加整个内存 buffer */
+    private var lastFlushedLine: String? = null
 
     data class LogEntry(
         val timestamp: Long,
@@ -42,7 +48,7 @@ object AppLog {
         val tag: String,
         val message: String
     ) {
-        val formattedTime: String get() = dateFormat.format(Date(timestamp))
+        val formattedTime: String get() = dateFormat.get()!!.format(Date(timestamp))
         val levelShort: String get() = levelAbbrev[level] ?: level
         override fun toString(): String = "${formattedTime} [${levelShort}] $tag: $message"
     }
@@ -220,15 +226,69 @@ object AppLog {
 
     fun clear() = synchronized(buffer) { buffer.clear() }
 
+    /**
+     * 只追加尚未写入文件的新日志，避免重复导出造成日志膨胀。
+     * 应在 Dispatchers.IO 中调用。
+     */
     fun flushToFile(context: Context) {
         val logFile = getLogFile(context)
         logFile.parentFile?.mkdirs()
-        try {
-            PrintWriter(FileWriter(logFile, true)).use { writer ->
-                getLogs().forEach { writer.println(it.toString()) }
+        synchronized(flushLock) {
+            try {
+                val entries = getLogs()
+                if (entries.isEmpty()) return@synchronized
+
+                val lastWritten = lastFlushedLine ?: readLastLine(logFile)
+                val startIndex = if (lastWritten == null) {
+                    0
+                } else {
+                    val exactIndex = entries.indexOfLast { it.toString() == lastWritten }
+                    if (exactIndex >= 0) {
+                        exactIndex + 1
+                    } else {
+                        // 进程重启后 buffer 已重置，按时间戳跳过旧日志
+                        val baseline = parseTimestampFromLine(lastWritten) ?: 0L
+                        entries.indexOfFirst { it.timestamp > baseline }.let { if (it >= 0) it else entries.size }
+                    }
+                }
+                val pending = entries.drop(startIndex)
+                if (pending.isEmpty()) return@synchronized
+
+                PrintWriter(FileWriter(logFile, true)).use { writer ->
+                    pending.forEach { writer.println(it.toString()) }
+                }
+                lastFlushedLine = pending.last().toString()
+            } catch (e: Exception) {
+                android.util.Log.e("AppLog", "写入日志文件失败", e)
+            }
+        }
+    }
+
+    private fun readLastLine(file: File): String? {
+        if (!file.exists()) return null
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                if (raf.length() == 0L) return null
+                var pos = raf.length() - 1
+                val bytes = ByteArray(256)
+                val sb = StringBuilder()
+                while (pos >= 0) {
+                    raf.seek(pos)
+                    val len = minOf(bytes.size.toLong(), pos + 1).toInt()
+                    raf.read(bytes, 0, len)
+                    for (i in len - 1 downTo 0) {
+                        if (bytes[i] == '\n'.code.toByte()) {
+                            if (sb.isEmpty()) continue
+                            return sb.reverse().toString().trimEnd('\r')
+                        }
+                        sb.append(bytes[i].toInt().toChar())
+                    }
+                    pos -= len
+                }
+                sb.reverse().toString().trimEnd('\r').takeIf { it.isNotEmpty() }
             }
         } catch (e: Exception) {
-            android.util.Log.e("AppLog", "写入日志文件失败", e)
+            null
         }
     }
 

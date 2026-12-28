@@ -1,4 +1,4 @@
-﻿package com.swupdater.ui
+package com.swupdater.ui
 
 import android.Manifest
 import android.content.ComponentName
@@ -25,6 +25,7 @@ import com.swupdater.databinding.ActivityMainBinding
 import com.swupdater.model.*
 import com.swupdater.capture.CaptureRepository
 import com.swupdater.capture.CaptureService
+import com.swupdater.network.DownloadManager
 import com.swupdater.util.AppLog
 import com.swupdater.util.FileUtil
 import com.swupdater.util.RootInstallHelper
@@ -48,11 +49,11 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val allGranted = permissions.all { it.value }
-        if (allGranted) {
-            viewModel.checkUpdate()
-        } else {
+        if (!allGranted) {
             showPermissionDeniedDialog()
         }
+        // 版本检查只依赖网络，不应被存储/通知权限的授予结果绑死
+        checkUpdateIfEnabled()
     }
 
     private val installPermissionLauncher = registerForActivityResult(
@@ -80,12 +81,10 @@ class MainActivity : AppCompatActivity() {
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (android.provider.Settings.canDrawOverlays(this)) {
-                SnackbarHelper.success(binding.root, "悬浮窗权限已授予").show()
-            } else {
-                SnackbarHelper.warning(binding.root, "未授予悬浮窗权限，抓取时将无法显示状态悬浮窗").show()
-            }
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            SnackbarHelper.success(binding.root, "悬浮窗权限已授予").show()
+        } else {
+            SnackbarHelper.warning(binding.root, "未授予悬浮窗权限，抓取时将无法显示状态悬浮窗").show()
         }
     }
 
@@ -105,7 +104,7 @@ class MainActivity : AppCompatActivity() {
             android.util.Log.e(TAG, "布局初始化失败", e)
             try {
                 val textView = android.widget.TextView(this)
-                textView.text = "应用启动失败: ${e.javaClass.simpleName}\n${e.message}\n请截图并反馈"
+                textView.text = getString(R.string.app_start_failed, e.javaClass.simpleName, e.message)
                 textView.gravity = android.view.Gravity.CENTER
                 setContentView(textView)
             } catch (_: Exception) {}
@@ -133,8 +132,11 @@ class MainActivity : AppCompatActivity() {
         val isRooted = RootInstallHelper.isDeviceRooted()
 
         if (!isRooted) {
-            binding.tvCaptureStatus.text = "设备未 Root，无法使用配置抓取功能"
+            binding.tvCaptureStatus.text = getString(R.string.capture_no_root)
             binding.btnStartCapture.isEnabled = false
+            binding.btnStartCapture.alpha = 0.45f
+        } else {
+            binding.btnStartCapture.alpha = 1.0f
         }
 
         updateCaptureUI()
@@ -159,6 +161,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnStopCapture.setOnClickListener {
             CaptureService.stop(this)
             updateCaptureUI()
+            // 停止后服务会异步落盘，稍等再刷新「最近抓取」统计
+            lifecycleScope.launch {
+                delay(1500)
+                updateCaptureUI()
+            }
         }
     }
 
@@ -189,20 +196,18 @@ class MainActivity : AppCompatActivity() {
 
         // 3. VPN检测
         val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val activeNetwork = connectivityManager?.activeNetwork
-            val networkCapabilities = connectivityManager?.getNetworkCapabilities(activeNetwork)
-            if (networkCapabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true) {
-                return CaptureCheckResult(
-                    canStart = false,
-                    hasWarning = false,
-                    message = "❌ 检测到VPN连接中，请先关闭VPN再抓取，否则流量无法被拦截"
-                )
-            }
+        val activeNetwork = connectivityManager?.activeNetwork
+        val networkCapabilities = connectivityManager?.getNetworkCapabilities(activeNetwork)
+        if (networkCapabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true) {
+            return CaptureCheckResult(
+                canStart = false,
+                hasWarning = false,
+                message = "❌ 检测到VPN连接中，请先关闭VPN再抓取，否则流量无法被拦截"
+            )
         }
 
         // 4. CA证书状态检测（警告级别，不阻止启动）
-        val certInstalled = com.swupdater.capture.CertificateManager.isCaInstalledInSystem(this)
+        val certInstalled = com.swupdater.capture.CertificateManager.isCaInstalledInSystem()
         val certWarning = if (!certInstalled) {
             "⚠️ CA证书未安装，将在启动时自动安装"
         } else null
@@ -223,12 +228,10 @@ class MainActivity : AppCompatActivity() {
 
         // 6. 悬浮窗权限检测（警告级别，不影响抓取，引导用户授权）
         var overlayWarning: String? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (!android.provider.Settings.canDrawOverlays(this)) {
-                // 弹窗引导用户去设置页面授权
-                showOverlayPermissionDialog()
-                overlayWarning = "⚠️ 未授予悬浮窗权限，无法在游戏上显示抓取状态"
-            }
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            // 弹窗引导用户去设置页面授权
+            showOverlayPermissionDialog()
+            overlayWarning = "⚠️ 未授予悬浮窗权限，无法在游戏上显示抓取状态"
         }
 
         val allWarnings = listOfNotNull(certWarning, overlayWarning)
@@ -249,12 +252,12 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             // 步骤1：初始化证书
-            binding.tvCaptureStatus.text = "步骤 1/4 · 初始化证书..."
+            binding.tvCaptureStatus.text = getString(R.string.capture_step1)
             SnackbarHelper.info(binding.root, "📋 步骤1：初始化CA证书").show()
             delay(500)
 
             // 步骤2：安装证书
-            binding.tvCaptureStatus.text = "步骤 2/4 · 安装CA证书..."
+            binding.tvCaptureStatus.text = getString(R.string.capture_step2)
             SnackbarHelper.info(binding.root, "📋 步骤2：安装CA证书到系统").show()
 
             // 启动抓取服务
@@ -264,19 +267,19 @@ class MainActivity : AppCompatActivity() {
             delay(2000)
 
             if (!CaptureService.isRunning) {
-                binding.tvCaptureStatus.text = "抓取服务启动失败"
+                binding.tvCaptureStatus.text = getString(R.string.capture_service_start_failed)
                 SnackbarHelper.error(binding.root, "抓取服务启动失败，请查看日志").show()
                 updateCaptureUI()
                 return@launch
             }
 
             // 步骤3：设置流量重定向
-            binding.tvCaptureStatus.text = "步骤 3/4 · 设置流量重定向..."
+            binding.tvCaptureStatus.text = getString(R.string.capture_step3)
             SnackbarHelper.info(binding.root, "📋 步骤3：设置iptables流量重定向").show()
             delay(500)
 
             // 步骤4：启动游戏
-            binding.tvCaptureStatus.text = "步骤 4/4 · 启动游戏..."
+            binding.tvCaptureStatus.text = getString(R.string.capture_step4)
             SnackbarHelper.info(binding.root, "📋 步骤4：启动魔灵召唤").show()
             delay(300)
 
@@ -284,7 +287,7 @@ class MainActivity : AppCompatActivity() {
 
             // 等待游戏启动
             delay(1500)
-            binding.tvCaptureStatus.text = "抓取中... 请在游戏中完成操作"
+            binding.tvCaptureStatus.text = getString(R.string.capture_in_progress_hint)
             SnackbarHelper.success(binding.root, "✅ 抓取服务已就绪，请在游戏中操作").show()
         }
     }
@@ -302,16 +305,16 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showOverlayPermissionDialog() {
         AlertDialog.Builder(this)
-            .setTitle("需要悬浮窗权限")
-            .setMessage("抓取功能需要在游戏上层显示状态悬浮窗。\n\n请前往系统设置，找到本应用并开启「显示在其他应用上层」权限。")
-            .setPositiveButton("去设置") { _, _ ->
+            .setTitle(R.string.dialog_overlay_permission_title)
+            .setMessage(R.string.dialog_overlay_permission_message)
+            .setPositiveButton(R.string.dialog_btn_go_settings) { _, _ ->
                 val intent = Intent(
                     android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")
                 )
                 overlayPermissionLauncher.launch(intent)
             }
-            .setNegativeButton("稍后再说", null)
+            .setNegativeButton(R.string.dialog_btn_later_again, null)
             .show()
     }
 
@@ -322,21 +325,21 @@ class MainActivity : AppCompatActivity() {
         binding.btnStopCapture.visibility = if (running) View.VISIBLE else View.GONE
 
         if (running) {
-            binding.tvCaptureStatus.text = "抓取服务运行中，请打开游戏"
+            binding.tvCaptureStatus.text = getString(R.string.capture_running_hint)
         } else {
             val isRooted = RootInstallHelper.isDeviceRooted()
-            binding.tvCaptureStatus.text = if (isRooted) {
-                "需要 Root 权限 · 点击开始将自动启动游戏并抓取"
-            } else {
-                "设备未 Root，无法使用配置抓取功能"
-            }
+            binding.tvCaptureStatus.text = getString(
+                if (isRooted) R.string.capture_ready_hint else R.string.capture_no_root
+            )
         }
 
         val latest = CaptureRepository.getLatestCapture(this)
         if (latest != null) {
             val date = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
                 .format(java.util.Date(latest.timestamp))
-            binding.tvCaptureLastResult.text = "最近抓取: $date · 魔灵:${latest.unitCount} 符文:${latest.runeCount} 遗物:${latest.artifactCount}"
+            binding.tvCaptureLastResult.text = getString(
+                R.string.capture_last_result, date, latest.unitCount, latest.runeCount, latest.artifactCount
+            )
             binding.tvCaptureLastResult.visibility = View.VISIBLE
         }
     }
@@ -410,7 +413,7 @@ class MainActivity : AppCompatActivity() {
                 val wallpaperFile = WallpaperManager.randomWallpaper(this@MainActivity)
                 if (wallpaperFile != null) {
                     val bitmap = withContext(Dispatchers.IO) {
-                        BitmapFactory.decodeFile(wallpaperFile.absolutePath)
+                        loadWallpaperThumbnail(wallpaperFile)
                     }
                     if (bitmap != null) {
                         showWallpaperBitmap(bitmap)
@@ -438,7 +441,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (wallpaperFile != null) {
                 val bitmap = withContext(Dispatchers.IO) {
-                    BitmapFactory.decodeFile(wallpaperFile.absolutePath)
+                    loadWallpaperThumbnail(wallpaperFile)
                 }
                 if (bitmap != null) {
                     showWallpaperBitmap(bitmap)
@@ -452,7 +455,34 @@ class MainActivity : AppCompatActivity() {
      */
     private var currentWallpaperBitmap: Bitmap? = null
 
+    /**
+     * 按缩略图尺寸采样解码，避免把整张 4K 壁纸直接解码进内存导致 OOM。
+     * 应在 Dispatchers.IO 中调用。
+     */
+    private fun loadWallpaperThumbnail(file: java.io.File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val maxDimension = 1080
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        var sampleSize = 1
+        while (longest / sampleSize > maxDimension) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath, options)
+        } catch (e: OutOfMemoryError) {
+            AppLog.w(TAG, "壁纸缩略图解码内存不足，提高采样率重试")
+            options.inSampleSize = sampleSize * 2
+            BitmapFactory.decodeFile(file.absolutePath, options)
+        }
+    }
+
     private fun showWallpaperBitmap(bitmap: Bitmap) {
+        binding.ivWallpaper.setImageBitmap(null)
         currentWallpaperBitmap?.recycle()
         currentWallpaperBitmap = bitmap
         binding.ivWallpaper.setImageBitmap(bitmap)
@@ -462,6 +492,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        binding.ivWallpaper.setImageBitmap(null)
         currentWallpaperBitmap?.recycle()
         currentWallpaperBitmap = null
     }
@@ -564,10 +595,12 @@ class MainActivity : AppCompatActivity() {
                         )
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    if (intent.resolveActivity(packageManager) != null) {
+                    try {
                         startActivity(intent)
                         opened = true
                         AppLog.i("MainActivity", "通过 SAF 打开下载目录成功")
+                    } catch (e: Exception) {
+                        AppLog.d("MainActivity", "SAF 方式失败: ${e.message}")
                     }
                 } catch (e: Exception) {
                     AppLog.d("MainActivity", "SAF 方式失败: ${e.message}")
@@ -626,24 +659,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // 方式3: 使用 ACTION_OPEN_DOCUMENT 作为回退
-            if (!opened) {
-                try {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
-                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "image/png", "image/webp"))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(intent)
-                    opened = true
-                    AppLog.i("MainActivity", "通过文档选择器打开")
-                } catch (e: Exception) {
-                    AppLog.d("MainActivity", "文档选择器失败: ${e.message}")
-                }
-            }
-
-            // 所有方式都失败，显示路径并支持复制
+            // 所有方式都失败，显示路径并支持复制（Android 11+ 无法直接打开应用私有目录）
             if (!opened) {
                 AppLog.w("MainActivity", "无法打开目录，显示路径: ${dir.absolutePath}")
                 SnackbarHelper.info(binding.root, "壁纸目录: ${dir.absolutePath}", Snackbar.LENGTH_LONG)
@@ -708,7 +724,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupButtons() {
         binding.btnCheckUpdate.setOnClickListener {
-            if (checkNetworkPermission()) viewModel.checkUpdate()
+            viewModel.checkUpdate()
         }
         binding.btnDownload.setOnClickListener { showDownloadChannelDialog() }
         binding.btnOpenStore.setOnClickListener { viewModel.startDownload() }
@@ -723,7 +739,7 @@ class MainActivity : AppCompatActivity() {
      * 显示下载渠道选择对话框
      */
     private fun showDownloadChannelDialog() {
-        val latest = viewModel.latestVersion.value ?: return
+        if (viewModel.latestVersion.value == null) return
         val channels = viewModel.getDownloadChannels()
         if (channels.isEmpty()) {
             Toast.makeText(this, "没有可用的下载渠道", Toast.LENGTH_SHORT).show()
@@ -785,7 +801,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     is UpdateCheckResult.Error -> {
-                        binding.tvStatus.text = "${getString(R.string.status_error)}: ${result.message}"
+                        binding.tvStatus.text = getString(R.string.status_error_detail, getString(R.string.status_error), result.message)
                         binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.error)
                         binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error))
                         binding.btnDownload.visibility = View.GONE
@@ -833,19 +849,21 @@ class MainActivity : AppCompatActivity() {
                         binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.success))
                         binding.btnInstall.visibility = View.VISIBLE
 
-                        // 检查是否启用Root自动安装
-                        val rootAutoInstallEnabled = PreferenceManager.getDefaultSharedPreferences(this@MainActivity)
-                            .getBoolean("pref_root_auto_install", false)
-                        val isRooted = com.swupdater.util.RootInstallHelper.isDeviceRooted()
-                        
-                        if (rootAutoInstallEnabled && isRooted) {
-                            AppLog.i("MainActivity", "Root自动安装已启用，开始静默安装...")
-                            Toast.makeText(this@MainActivity, "已启用Root自动安装，正在后台安装…", Toast.LENGTH_SHORT).show()
-                            binding.cardDownload.visibility = View.GONE
-                            viewModel.installApk()
-                        } else {
-                            AppLog.i("MainActivity", "Root自动安装未启用，显示安装对话框")
-                            showInstallDialog()
+                        // 与 DownloadService 竞争一次自动安装权，避免重复静默安装
+                        if (DownloadManager.claimAutoInstall()) {
+                            val rootAutoInstallEnabled = PreferenceManager.getDefaultSharedPreferences(this@MainActivity)
+                                .getBoolean("pref_root_auto_install", false)
+                            val isRooted = com.swupdater.util.RootInstallHelper.isDeviceRooted()
+
+                            if (rootAutoInstallEnabled && isRooted) {
+                                AppLog.i("MainActivity", "Root自动安装已启用，开始静默安装...")
+                                Toast.makeText(this@MainActivity, "已启用Root自动安装，正在后台安装…", Toast.LENGTH_SHORT).show()
+                                binding.cardDownload.visibility = View.GONE
+                                viewModel.installApk()
+                            } else {
+                                AppLog.i("MainActivity", "Root自动安装未启用，显示安装对话框")
+                                showInstallDialog()
+                            }
                         }
                     }
                     DownloadState.VERIFY_FAILED -> {
@@ -906,9 +924,17 @@ class MainActivity : AppCompatActivity() {
         if (!viewModel.installApk()) Toast.makeText(this, "安装失败", Toast.LENGTH_SHORT).show()
     }
 
+    private fun checkUpdateIfEnabled() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (prefs.getBoolean("pref_auto_check_on_launch", true)) {
+            viewModel.checkUpdate()
+        }
+    }
+
     private fun checkAndRequestPermissions() {
         val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        // WRITE_EXTERNAL_STORAGE 在 Manifest 中 maxSdkVersion=28，仅 API 24-28 需要且可申请
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
                 permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
@@ -921,17 +947,8 @@ class MainActivity : AppCompatActivity() {
         if (permissions.isNotEmpty()) {
             permissionLauncher.launch(permissions.toTypedArray())
         } else {
-            // 检查设置：是否在打开APP时自动检测更新
-            val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-            val autoCheckOnLaunch = prefs.getBoolean("pref_auto_check_on_launch", true)
-            if (autoCheckOnLaunch) {
-                viewModel.checkUpdate()
-            }
+            checkUpdateIfEnabled()
         }
-    }
-
-    private fun checkNetworkPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(this, Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun showPermissionDeniedDialog() {

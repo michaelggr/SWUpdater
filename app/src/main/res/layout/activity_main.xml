@@ -101,7 +101,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="魔灵召唤：天空之役"
+                                    android:text="@string/game_name"
                                     android:textColor="@color/text_primary"
                                     android:textSize="@dimen/text_title"
                                     android:textStyle="bold" />
@@ -417,7 +417,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="壁纸"
+                                android:text="@string/wallpaper_section_title"
                                 android:textColor="@color/text_primary"
                                 android:textSize="@dimen/text_subtitle"
                                 android:textStyle="bold" />
@@ -427,7 +427,7 @@
                                 style="@style/Widget.SWUpdater.Button.Text"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="换一张"
+                                android:text="@string/btn_change_wallpaper"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="32dp"
                                 app:icon="@drawable/ic_refresh"
@@ -446,7 +446,7 @@
                             android:adjustViewBounds="true"
                             android:visibility="gone"
                             app:shapeAppearanceOverlay="@style/RoundedIconShape"
-                            android:contentDescription="当前壁纸" />
+                            android:contentDescription="@string/wallpaper_current_desc" />
 
                         <!-- 无壁纸占位 -->
                         <TextView
@@ -454,7 +454,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="160dp"
                             android:gravity="center"
-                            android:text="暂无壁纸，点击「换一张」"
+                            android:text="@string/wallpaper_none_hint"
                             android:textColor="@color/text_hint"
                             android:textSize="@dimen/text_body"
                             android:background="@drawable/bg_version_card" />
@@ -473,7 +473,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="保存"
+                                android:text="@string/btn_save_wallpaper"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="36dp"
                                 app:icon="@drawable/ic_wallpaper_download"
@@ -486,7 +486,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="设壁纸"
+                                android:text="@string/btn_set_wallpaper"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="36dp"
                                 app:icon="@drawable/ic_wallpaper_apply"
@@ -499,7 +499,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="目录"
+                                android:text="@string/btn_wallpaper_dir"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="36dp"
                                 app:icon="@drawable/ic_folder_open"
@@ -529,7 +529,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="游戏配置抓取"
+                            android:text="@string/capture_section_title"
                             android:textColor="@color/text_primary"
                             android:textSize="@dimen/text_subtitle"
                             android:textStyle="bold"
@@ -539,7 +539,7 @@
                             android:id="@+id/tv_capture_status"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="需要 Root 权限 · 启动后打开游戏即可抓取配置数据"
+                            android:text="@string/capture_status_hint"
                             android:textColor="@color/text_secondary"
                             android:textSize="@dimen/text_body"
                             android:layout_marginBottom="@dimen/spacing_sm" />
@@ -557,7 +557,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:layout_marginEnd="@dimen/spacing_sm"
-                                android:text="开始抓取"
+                                android:text="@string/btn_start_capture"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="36dp"
                                 app:icon="@drawable/ic_refresh"
@@ -571,7 +571,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:layout_marginStart="@dimen/spacing_sm"
-                                android:text="停止抓取"
+                                android:text="@string/btn_stop_capture"
                                 android:textSize="@dimen/text_caption"
                                 android:minHeight="36dp"
                                 android:visibility="gone"

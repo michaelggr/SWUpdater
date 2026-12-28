@@ -1,4 +1,4 @@
-﻿package com.swupdater.network
+package com.swupdater.network
 
 import com.swupdater.util.AppLog
 import okhttp3.Dns

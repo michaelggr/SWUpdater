@@ -1,4 +1,4 @@
-﻿package com.swupdater.capture
+package com.swupdater.capture
 
 import com.swupdater.util.AppLog
 import org.msgpack.core.MessagePack
@@ -9,168 +9,212 @@ import java.io.ByteArrayOutputStream
 class GameDataParser {
 
     private val responseBuffer = ByteArrayOutputStream()
-    private var expectedLength = 0
+    private var expectedLength = 0L
     private var responseBufferedData = ByteArray(0)
+
+    private val requestBuffer = ByteArrayOutputStream()
+    private var requestExpectedLength = 0L
+    private var requestBufferedData = ByteArray(0)
+
+    @Volatile
+    private var sourceHostname = ""
 
     var onDataParsed: ((String, Map<String, Any?>) -> Unit)? = null
 
+    private val requestDecoder = HttpStreamDecoder(
+        isRequest = true,
+        onBody = { body -> handleBody(body, isRequest = true) },
+        onBinary = { data -> processRequestBinary(data) }
+    )
+
+    private val responseDecoder = HttpStreamDecoder(
+        isRequest = false,
+        onBody = { body -> handleBody(body, isRequest = false) },
+        onBinary = { data -> processResponseBinary(data) }
+    )
+
     companion object {
         private const val TAG = "GameDataParser"
+        private const val MAX_PACKET_SIZE = 16L * 1024 * 1024
     }
-
-    private val requestBuffer = ByteArrayOutputStream()
-    private var requestExpectedLength = 0
-    private var requestBufferedData = ByteArray(0)
 
     /**
      * 处理请求方向数据（客户端→服务器）
-     * 主要用于提取会话密钥等元数据
+     * 自动识别 HTTP/1.1 与旧版 4 字节长度前缀二进制帧。
      */
     @Synchronized
     fun processRequest(data: ByteArray, hostname: String) {
+        sourceHostname = hostname
+        requestDecoder.feed(data)
+    }
+
+    /**
+     * 处理响应方向数据（服务器→客户端，主要数据来源）
+     */
+    @Synchronized
+    fun processResponse(data: ByteArray, hostname: String) {
+        sourceHostname = hostname
+        responseDecoder.feed(data)
+    }
+
+    private fun processRequestBinary(data: ByteArray) {
         requestBuffer.write(data)
         requestBufferedData = requestBuffer.toByteArray()
 
         while (requestBufferedData.isNotEmpty()) {
-            if (requestExpectedLength == 0 && requestBufferedData.size >= 4) {
+            if (requestExpectedLength == 0L) {
+                if (requestBufferedData.size < 4) break // 帧头未收齐，等待后续数据
                 requestExpectedLength = readUInt32BE(requestBufferedData, 0)
+                if (requestExpectedLength <= 0 || requestExpectedLength > MAX_PACKET_SIZE) {
+                    AppLog.d(TAG, "异常请求包长度: $requestExpectedLength，重置缓冲")
+                    requestBuffer.reset()
+                    requestBufferedData = ByteArray(0)
+                    requestExpectedLength = 0L
+                    break
+                }
             }
 
-            if (requestExpectedLength <= 0) {
-                requestBuffer.reset()
-                requestBufferedData = ByteArray(0)
-                break
-            }
+            if (requestBufferedData.size < requestExpectedLength + 4) break
+            val end = (requestExpectedLength + 4).toInt()
+            val payload = requestBufferedData.sliceArray(4 until end)
+            requestBufferedData = requestBufferedData.sliceArray(end until requestBufferedData.size)
+            requestBuffer.reset()
+            requestBuffer.write(requestBufferedData)
+            requestExpectedLength = 0L
 
-            if (requestBufferedData.size >= requestExpectedLength + 4) {
-                val payload = requestBufferedData.sliceArray(4 until requestExpectedLength + 4)
-                requestBufferedData = requestBufferedData.sliceArray(requestExpectedLength + 4 until requestBufferedData.size)
-                requestBuffer.reset()
-                requestBuffer.write(requestBufferedData)
-                requestExpectedLength = 0
-
-                parseRequestPacket(payload, hostname)
-            } else {
-                break
-            }
+            parseRequestPacket(payload)
         }
     }
 
-    /**
-     * 解析请求包，提取会话密钥等元数据
-     */
-    private fun parseRequestPacket(payload: ByteArray, hostname: String) {
-        try {
-            val decryptedPayload = GameDecryptor.decrypt(payload)
-            val unpacker = MessagePack.newDefaultUnpacker(ByteArrayInputStream(decryptedPayload))
-            val value = unpacker.unpackValue()
-            unpacker.close()
-
-            val map = convertValue(value) as? Map<String, Any?> ?: return
-            val command = map["command"] as? String ?: return
-
-            AppLog.d(TAG, "收到请求命令: $command (来源: $hostname)")
-
-            // 从登录请求中提取可能的加密密钥
-            if (command == "HubUserLogin") {
-                extractSessionKey(map)
-            }
-        } catch (_: Exception) {
-            // 非游戏数据包，静默忽略
-        }
-    }
-
-    /**
-     * 从登录请求中提取会话密钥
-     */
-    private fun extractSessionKey(data: Map<String, Any?>) {
-        try {
-            val key = data["session_key"] as? String
-            if (!key.isNullOrEmpty()) {
-                AppLog.d(TAG, "发现会话密钥，长度: ${key.length}")
-                // 尝试将密钥转为 AES-128 可用的 16 字节
-                val keyBytes = deriveAesKey(key)
-                val iv = keyBytes.copyOfRange(0, 16)
-                GameDecryptor.setSessionKey(keyBytes, iv)
-            }
-        } catch (e: Exception) {
-            AppLog.d(TAG, "提取会话密钥失败: ${e.message}")
-        }
-    }
-
-    /**
-     * 从游戏会话密钥派生 AES-128 密钥（16字节）
-     * 优先尝试十六进制解码，失败则用 SHA-256 截取前16字节
-     */
-    private fun deriveAesKey(key: String): ByteArray {
-        // 尝试十六进制解码
-        if (key.length >= 32 && key.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
-            return key.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        }
-        // 回退：SHA-256 哈希后取前16字节
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        return digest.digest(key.toByteArray()).copyOfRange(0, 16)
-    }
-
-    @Synchronized
-    fun processResponse(data: ByteArray, hostname: String) {
+    private fun processResponseBinary(data: ByteArray) {
         responseBuffer.write(data)
         responseBufferedData = responseBuffer.toByteArray()
 
         while (responseBufferedData.isNotEmpty()) {
-            if (expectedLength == 0 && responseBufferedData.size >= 4) {
+            if (expectedLength == 0L) {
+                if (responseBufferedData.size < 4) break // 帧头未收齐，等待后续数据
                 expectedLength = readUInt32BE(responseBufferedData, 0)
+                if (expectedLength <= 0 || expectedLength > MAX_PACKET_SIZE) {
+                    AppLog.d(TAG, "异常响应包长度: $expectedLength，重置缓冲")
+                    responseBuffer.reset()
+                    responseBufferedData = ByteArray(0)
+                    expectedLength = 0L
+                    break
+                }
             }
 
-            if (expectedLength <= 0) {
-                responseBuffer.reset()
-                responseBufferedData = ByteArray(0)
-                break
-            }
+            if (responseBufferedData.size < expectedLength + 4) break
+            val end = (expectedLength + 4).toInt()
+            val payload = responseBufferedData.sliceArray(4 until end)
+            responseBufferedData = responseBufferedData.sliceArray(end until responseBufferedData.size)
+            responseBuffer.reset()
+            responseBuffer.write(responseBufferedData)
+            expectedLength = 0L
 
-            if (responseBufferedData.size >= expectedLength + 4) {
-                val payload = responseBufferedData.sliceArray(4 until expectedLength + 4)
-                responseBufferedData = responseBufferedData.sliceArray(expectedLength + 4 until responseBufferedData.size)
-                responseBuffer.reset()
-                responseBuffer.write(responseBufferedData)
-                expectedLength = 0
-
-                parsePacket(payload, hostname)
-            } else {
-                break
-            }
+            parsePacket(payload)
         }
     }
 
-    private fun readUInt32BE(data: ByteArray, offset: Int): Int {
-        return ((data[offset].toInt() and 0xFF) shl 24) or
-                ((data[offset + 1].toInt() and 0xFF) shl 16) or
-                ((data[offset + 2].toInt() and 0xFF) shl 8) or
-                (data[offset + 3].toInt() and 0xFF)
+    /** 解析 HTTP body 或二进制帧：明文 JSON > 解密后的游戏 JSON > MessagePack。 */
+    private fun parseBodyToMap(body: ByteArray, isRequest: Boolean): Map<String, Any?>? {
+        val text = String(body, Charsets.UTF_8).trimStart()
+        if (text.startsWith("{")) {
+            val map = parseJsonObject(text)
+            if (map != null) return map
+        }
+        // 游戏服务器加密体：Base64 + AES-128-CBC + (响应) zlib
+        if (text.length >= 24 && (text[0].isLetterOrDigit() || text[0] == '+' || text[0] == '/')) {
+            val decrypted = if (isRequest) GameDecryptor.decryptRequest(text)
+                            else GameDecryptor.decryptResponse(text)
+            if (decrypted != null && decrypted.trimStart().startsWith("{")) {
+                val map = parseJsonObject(decrypted)
+                if (map != null) {
+                    AppLog.d(TAG, "游戏加密数据解密成功(${sourceHostname}, ${body.size}B -> ${decrypted.length}字符)")
+                    return map
+                }
+            }
+        }
+        // 回退：旧版 MessagePack 二进制帧
+        return try {
+            val value = MessagePack.newDefaultUnpacker(ByteArrayInputStream(body)).use {
+                it.unpackValue()
+            }
+            (convertValue(value) as? Map<*, *>)?.entries
+                ?.associate { it.key.toString() to it.value }
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    private fun parsePacket(payload: ByteArray, hostname: String) {
-        try {
-            // 先尝试解密（部分游戏数据可能被加密）
-            val decryptedPayload = GameDecryptor.decrypt(payload)
-
-            val unpacker = MessagePack.newDefaultUnpacker(ByteArrayInputStream(decryptedPayload))
-            val value = unpacker.unpackValue()
-            unpacker.close()
-
-            val map = convertValue(value) as? Map<String, Any?> ?: return
-            val command = map["command"] as? String ?: return
-
-            AppLog.d(TAG, "收到游戏命令: $command (来源: $hostname)")
-
-            val handler = GameCommandMapper.getHandler(command)
-            if (handler != null) {
-                val result = handler.handle(map)
-                onDataParsed?.invoke(command, result)
-            }
-        } catch (e: Exception) {
-            // 非游戏数据包或解密失败，静默忽略
+    private fun parseJsonObject(text: String): Map<String, Any?>? {
+        return try {
+            val value = JsonMapParser.parse(text)
+            (value as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    private fun handleBody(body: ByteArray, isRequest: Boolean) {
+        val map = parseBodyToMap(body, isRequest) ?: return
+        val cmd = (map["command"] as? String) ?: inferHttpCommand(map, isRequest)
+        if (cmd == null) {
+            if (!isRequest && map.size <= 20) {
+                AppLog.d(TAG, "未识别 HTTP 响应($sourceHostname, keys=${map.keys})")
+            }
+            return
+        }
+        if (isRequest) {
+            AppLog.d(TAG, "收到请求命令: $cmd (来源: $sourceHostname)")
+        } else {
+            AppLog.d(TAG, "收到游戏命令: $cmd (来源: $sourceHostname)")
+            val handler = GameCommandMapper.getHandler(cmd)
+            val result = handler?.handle(map) ?: map
+            onDataParsed?.invoke(cmd, result)
+        }
+    }
+
+    /**
+     * 国服 Hive HTTP/JSON 接口没有顶层 command 字段，按域名与响应结构识别登录相关数据。
+     */
+    private fun inferHttpCommand(map: Map<String, Any?>, isRequest: Boolean): String? {
+        if (isRequest) return null
+        val host = sourceHostname
+        val resData = map["res_data"] as? Map<*, *>
+        if (host == "api.qpyou.cn") {
+            if (resData != null && resData.containsKey("access_token")) return "HiveAuthToken"
+            when (map["type"] as? String) {
+                "v2/user/me" -> return "HiveUserMe"
+                "device/registered" -> return "HiveDeviceRegistered"
+            }
+            if (map.containsKey("uid") && map.containsKey("error_code")) return "HiveUserMe"
+        }
+        if (host == "api-profile.qpyou.cn" && map["data"] is List<*>) return "HiveUserProfile"
+        if (host == "hub.qpyou.cn" && map["req_api"] == "auth::index()") return "HiveAuthIndex"
+        if (host == "m-billapi.qpyou.cn" && map.containsKey("balance")) return "HiveBalance"
+        return null
+    }
+
+    private fun parseRequestPacket(payload: ByteArray) {
+        val map = parseBodyToMap(payload, isRequest = true) ?: return
+        val command = map["command"] as? String ?: return
+        AppLog.d(TAG, "收到请求命令: $command (来源: $sourceHostname)")
+    }
+
+    private fun parsePacket(payload: ByteArray) {
+        val map = parseBodyToMap(payload, isRequest = false) ?: return
+        val command = map["command"] as? String ?: return
+        AppLog.d(TAG, "收到游戏命令: $command (来源: $sourceHostname)")
+        val handler = GameCommandMapper.getHandler(command) ?: return
+        val result = handler.handle(map)
+        onDataParsed?.invoke(command, result)
+    }
+
+    private fun readUInt32BE(data: ByteArray, offset: Int): Long {
+        return ((data[offset].toLong() and 0xFF) shl 24) or
+                ((data[offset + 1].toLong() and 0xFF) shl 16) or
+                ((data[offset + 2].toLong() and 0xFF) shl 8) or
+                (data[offset + 3].toLong() and 0xFF)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -206,10 +250,11 @@ class GameDataParser {
     fun reset() {
         responseBuffer.reset()
         responseBufferedData = ByteArray(0)
-        expectedLength = 0
+        expectedLength = 0L
         requestBuffer.reset()
         requestBufferedData = ByteArray(0)
-        requestExpectedLength = 0
-        GameDecryptor.clearSessionKey()
+        requestExpectedLength = 0L
+        requestDecoder.reset()
+        responseDecoder.reset()
     }
 }

@@ -1,4 +1,4 @@
-﻿package com.swupdater.ui
+package com.swupdater.ui
 
 import android.app.Application
 import android.content.Intent
@@ -15,12 +15,13 @@ import com.swupdater.network.DownloadManager
 import com.swupdater.network.VersionCheckService
 import com.swupdater.util.AppInfoUtil
 import com.swupdater.util.AppLog
-import com.swupdater.util.ChecksumUtil
 import com.swupdater.util.FileUtil
 import com.swupdater.service.DownloadNotificationHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -54,23 +55,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _logText = MutableStateFlow("")
     val logText: StateFlow<String> = _logText
 
+    private val logListener: (AppLog.LogEntry) -> Unit = { entry ->
+        val current = _logText.value
+        val newLine = entry.toString()
+        val lines = (current + "\n" + newLine).lines().takeLast(200)
+        _logText.value = lines.joinToString("\n")
+    }
+
     init {
         refreshInstalledInfo()
-
-        viewModelScope.launch {
-            DownloadManager.progress.collect { progress ->
-                if (progress.state == DownloadState.DOWNLOADED && progress.filePath.isNotEmpty()) {
-                    verifyDownloadedFile(progress.filePath)
-                }
-            }
-        }
-
-        AppLog.addListener { entry ->
-            val current = _logText.value
-            val newLine = entry.toString()
-            val lines = (current + "\n" + newLine).lines().takeLast(200)
-            _logText.value = lines.joinToString("\n")
-        }
+        // 完整性校验已下沉到 DownloadManager 的 IO 下载协程，后台下载也能完成校验
+        AppLog.addListener(logListener)
     }
 
     fun refreshInstalledInfo() {
@@ -144,7 +139,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _checkResult.value = UpdateCheckResult.Error(e.message ?: "未知错误")
             } finally {
                 _isChecking.value = false
-                AppLog.flushToFile(getApplication())
+                withContext(Dispatchers.IO) {
+                    AppLog.flushToFile(getApplication())
+                }
             }
         }
     }
@@ -174,6 +171,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return latest?.downloadChannels ?: DownloadChannels.getRecommendedChannels()
     }
 
+    private fun buildVerificationSpec(): DownloadManager.VerificationSpec {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(getApplication())
+        val latest = _latestVersion.value
+        return DownloadManager.VerificationSpec(
+            enabled = prefs.getBoolean("pref_verify_integrity", true),
+            fileSize = latest?.fileSize ?: 0L,
+            md5 = latest?.md5.orEmpty(),
+            sha256 = latest?.sha256.orEmpty()
+        )
+    }
+
     fun downloadViaChannel(channel: DownloadChannel) {
         AppLog.i(TAG, "选择渠道: ${channel.name} (${channel.type})")
 
@@ -183,14 +191,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val targetFile = FileUtil.getApkFile(getApplication(), latest.versionName)
                 val downloadUrl = latest.downloadUrl.ifEmpty { channel.url }
                 AppLog.i(TAG, "APK 直链下载: $downloadUrl")
-                DownloadManager.startDownload(downloadUrl, targetFile, viewModelScope)
+                DownloadManager.startDownload(downloadUrl, targetFile, viewModelScope, buildVerificationSpec())
             }
             DownloadChannel.ChannelType.CUSTOM -> {
                 val url = channel.url
                 if (url.endsWith(".apk", ignoreCase = true)) {
                     val latest = _latestVersion.value ?: return
                     val targetFile = FileUtil.getApkFile(getApplication(), latest.versionName)
-                    DownloadManager.startDownload(url, targetFile, viewModelScope)
+                    DownloadManager.startDownload(url, targetFile, viewModelScope, buildVerificationSpec())
                 } else {
                     openInBrowser(url)
                 }
@@ -217,7 +225,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         AppLog.i(TAG, "启动 DownloadService 下载: v${latest.versionName}")
-        com.swupdater.service.DownloadService.start(getApplication(), downloadUrl, latest.versionName)
+        com.swupdater.service.DownloadService.start(
+            getApplication(), downloadUrl, latest.versionName, buildVerificationSpec()
+        )
     }
 
     private fun openInBrowser(url: String) {
@@ -235,52 +245,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelDownload() {
         DownloadManager.cancelDownload()
-    }
-
-    private fun verifyDownloadedFile(filePath: String) {
-        viewModelScope.launch {
-            val file = File(filePath)
-            if (!file.exists()) {
-                AppLog.e(TAG, "校验失败: 文件不存在 $filePath")
-                return@launch
-            }
-
-            AppLog.section(TAG, "文件校验")
-            AppLog.i(TAG, "文件: ${file.name}, 大小: ${FileUtil.formatFileSize(file.length())}")
-            DownloadManager.updateProgress(DownloadManager.progress.value.copy(
-                state = DownloadState.VERIFYING
-            ))
-
-            val latest = _latestVersion.value
-            var isVerified: Boolean
-            try {
-                isVerified = true
-                if (latest != null && latest.fileSize > 0) {
-                    val sizeMatch = ChecksumUtil.verifyFileSize(file, latest.fileSize)
-                    AppLog.i(TAG, "大小校验: 期望=${latest.fileSize}, 实际=${file.length()}, 结果=${if (sizeMatch) "通过" else "不匹配"}")
-                    if (!sizeMatch) isVerified = false
-                }
-                if (isVerified && latest != null && latest.md5.isNotEmpty()) {
-                    val md5Match = ChecksumUtil.verifyMd5(file, latest.md5)
-                    AppLog.i(TAG, "MD5 校验: ${if (md5Match) "通过" else "不匹配"}")
-                    if (!md5Match) isVerified = false
-                }
-                if (isVerified && latest != null && latest.sha256.isNotEmpty()) {
-                    val sha256Match = ChecksumUtil.verifySha256(file, latest.sha256)
-                    AppLog.i(TAG, "SHA256 校验: ${if (sha256Match) "通过" else "不匹配"}")
-                    if (!sha256Match) isVerified = false
-                }
-            } catch (e: Exception) {
-                AppLog.e(TAG, "校验异常: ${e.message}")
-                isVerified = false
-            }
-
-            val finalState = if (isVerified) DownloadState.VERIFIED else DownloadState.VERIFY_FAILED
-            AppLog.i(TAG, "校验结果: ${if (isVerified) "✓ 全部通过" else "✗ 校验失败"}")
-            DownloadManager.updateProgress(DownloadManager.progress.value.copy(
-                state = finalState
-            ))
-        }
     }
 
     fun installApk(): Boolean {
@@ -363,8 +327,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestInstallPermission(): Intent {
-        return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${getApplication<Application>().packageName}")
+        val context = getApplication<Application>()
+        // Android 8.0+ 按应用授权「安装未知应用」；更低版本为全局开关，跳到安全设置页
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        } else {
+            Intent(Settings.ACTION_SECURITY_SETTINGS)
         }
     }
 
@@ -392,6 +362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        AppLog.removeListener(logListener)
         DownloadManager.cancelDownload()
     }
 }

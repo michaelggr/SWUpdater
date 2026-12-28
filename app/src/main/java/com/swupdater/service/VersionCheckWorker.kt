@@ -17,9 +17,13 @@ class VersionCheckWorker(
     companion object {
         private const val TAG = "CheckWorker"
         const val WORK_NAME = "version_check_periodic"
+        const val WORK_ONCE_NAME = "version_check_once"
         const val KEY_VERSION_FOUND = "version_found"
         const val KEY_LATEST_VERSION = "latest_version"
         const val KEY_CURRENT_VERSION = "current_version"
+
+        @Volatile
+        private var isChecking = false
 
         fun getDefaultPrefs(context: Context) =
             PreferenceManager.getDefaultSharedPreferences(context)
@@ -43,7 +47,7 @@ class VersionCheckWorker(
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 periodicWork
             )
 
@@ -64,12 +68,30 @@ class VersionCheckWorker(
                 .setConstraints(constraints)
                 .build()
 
-            WorkManager.getInstance(context).enqueue(oneTimeWork)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                WORK_ONCE_NAME,
+                ExistingWorkPolicy.KEEP,
+                oneTimeWork
+            )
             AppLog.i(TAG, "已调度一次性检查任务")
         }
     }
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result {
+        if (!isChecking) {
+            isChecking = true
+        } else {
+            AppLog.i(TAG, "已有版本检查任务进行中，跳过本次")
+            return Result.success()
+        }
+        return try {
+            doCheck()
+        } finally {
+            isChecking = false
+        }
+    }
+
+    private suspend fun doCheck(): Result = withContext(Dispatchers.IO) {
         try {
             AppLog.section(TAG, "后台版本检查开始")
 
@@ -101,7 +123,7 @@ class VersionCheckWorker(
             )
 
             if (hasUpdate) {
-                AppLog.i(TAG, "发现新版本: ${latestVersion.versionName} (当前: ${installedInfo.versionName ?: "未安装"})")
+                AppLog.i(TAG, "发现新版本: ${latestVersion.versionName} (当前: ${if (installedInfo.isInstalled) installedInfo.versionName else "未安装"})")
 
                 val prefs = getDefaultPrefs(applicationContext)
                 val autoDownload = prefs.getBoolean("pref_auto_download", false)
@@ -123,7 +145,15 @@ class VersionCheckWorker(
 
                 if (canAutoDownload && latestVersion.downloadUrl.isNotEmpty()) {
                     AppLog.i(TAG, "满足自动下载条件，启动下载: ${latestVersion.versionName}")
-                    DownloadService.start(applicationContext, latestVersion.downloadUrl, latestVersion.versionName)
+                    val spec = com.swupdater.network.DownloadManager.VerificationSpec(
+                        enabled = prefs.getBoolean("pref_verify_integrity", true),
+                        fileSize = latestVersion.fileSize,
+                        md5 = latestVersion.md5,
+                        sha256 = latestVersion.sha256
+                    )
+                    DownloadService.start(
+                        applicationContext, latestVersion.downloadUrl, latestVersion.versionName, spec
+                    )
                 } else {
                     AppLog.i(TAG, "不满足自动下载条件，发送更新通知")
                     notifyUpdate(latestVersion.versionName, if (installedInfo.isInstalled) installedInfo.versionName else null)

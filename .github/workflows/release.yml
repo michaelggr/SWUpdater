@@ -54,36 +54,39 @@ jobs:
           echo "📋 Version: $VERSION (code: $CODE)"
 
       # ========== 签名配置 ==========
-      - name: Decode keystore (if available)
+      # 4 项 Secrets 必须齐全；缺失时直接失败，不用 debug 签名冒充发布包
+      - name: Verify signing secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
-            echo "✅ Keystore decoded"
-          else
-            echo "⚠️ No keystore found, will build unsigned"
+          missing=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "❌ Missing GitHub Secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "请先在 Settings → Secrets and variables → Actions 配置完整签名 Secrets"
+            exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+          echo "✅ Keystore decoded"
 
       - name: Build Release APK
         env:
+          # 相对于 app 模块目录解析，指向上一步生成的 app/release.jks
           KEYSTORE_PATH: release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # 如果有签名配置，构建 release；否则构建 debug
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            ./gradlew assembleRelease \
-              -PversionName=${{ steps.version.outputs.version }} \
-              -PversionCode=${{ steps.version.outputs.versionCode }}
-          else
-            ./gradlew assembleDebug \
-              -PversionName=${{ steps.version.outputs.version }} \
-              -PversionCode=${{ steps.version.outputs.versionCode }}
-            # 把 debug apk 重命名为 release 格式，方便上传
-            cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/SWUpdater-v${{ steps.version.outputs.version }}.apk
-          fi
+          ./gradlew assembleRelease \
+            -PversionName=${{ steps.version.outputs.version }} \
+            -PversionCode=${{ steps.version.outputs.versionCode }}
 
       # ========== 生成更新日志 ==========
       - name: Generate Changelog
@@ -178,7 +181,6 @@ jobs:
             - 建议在 WiFi 环境下自动下载更新包
           files: |
             app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
           draft: false
           prerelease: false
         env:

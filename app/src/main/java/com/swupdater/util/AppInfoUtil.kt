@@ -1,12 +1,10 @@
 package com.swupdater.util
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.util.Log
 import com.swupdater.model.AppInstallInfo
 
 /**
@@ -59,34 +57,7 @@ object AppInfoUtil {
         AppLog.w(TAG, "  2. 游戏确实未安装")
         AppLog.w(TAG, "  3. 游戏使用了未在列表中的包名")
 
-        // 尝试使用 getInstalledApplications 查找
-        tryFindGameByApplicationList(context)
-
         return PACKAGE_NAME_CN
-    }
-
-    /**
-     * 尝试通过 getInstalledApplications 查找魔灵召唤
-     * 这需要 QUERY_ALL_PACKAGES 权限或 Manifest queries 声明
-     */
-    private fun tryFindGameByApplicationList(context: Context) {
-        try {
-            val apps = context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-            val com2usApps = apps.filter {
-                it.packageName.contains("com2us", ignoreCase = true) ||
-                it.packageName.contains("smon", ignoreCase = true)
-            }
-            if (com2usApps.isNotEmpty()) {
-                AppLog.i(TAG, "通过应用列表找到 Com2uS 相关应用:")
-                com2usApps.forEach { app ->
-                    AppLog.d(TAG, "  - ${app.packageName}: ${app.loadLabel(context.packageManager)}")
-                }
-            } else {
-                AppLog.d(TAG, "应用列表中也未找到 Com2uS 相关应用")
-            }
-        } catch (e: Exception) {
-            AppLog.w(TAG, "无法获取应用列表: ${e.message}")
-        }
     }
 
     /**

@@ -1,4 +1,4 @@
-﻿package com.swupdater.ui
+package com.swupdater.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -14,6 +14,10 @@ import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.text.HtmlCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.swupdater.R
 import com.swupdater.databinding.ActivitySplashBinding
@@ -72,6 +76,18 @@ class SplashActivity : AppCompatActivity() {
         continuePermissionChain()
     }
 
+    // Android 6.0-9 (API 24-28) 写公共 Download 目录需要 WRITE_EXTERNAL_STORAGE
+    private val legacyStoragePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (isNavigating) return@registerForActivityResult
+        if (granted) {
+            AppLog.i(TAG, "存储权限获取成功")
+        }
+        updatePermissionStatus()
+        continuePermissionChain()
+    }
+
     private val batteryPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -104,8 +120,17 @@ class SplashActivity : AppCompatActivity() {
         setupClickListeners()
         updatePermissionStatus()
 
-        if (isRootUser()) {
-            binding.tvRootHint.visibility = View.VISIBLE
+        refreshRootHint()
+    }
+
+    private fun refreshRootHint() {
+        lifecycleScope.launch {
+            val rooted = withContext(Dispatchers.IO) {
+                com.swupdater.util.RootInstallHelper.isDeviceRooted()
+            }
+            if (!isNavigating && ::binding.isInitialized) {
+                binding.tvRootHint.visibility = if (rooted) View.VISIBLE else View.GONE
+            }
         }
     }
 
@@ -150,7 +175,7 @@ class SplashActivity : AppCompatActivity() {
         }
 
         binding.btnSkip.setOnClickListener {
-            if (isRootUser()) {
+            if (com.swupdater.util.RootInstallHelper.isDeviceRooted()) {
                 skipToMain()
             } else {
                 showSkipConfirmDialog()
@@ -169,10 +194,8 @@ class SplashActivity : AppCompatActivity() {
         val notificationGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         } else true
-        val batteryGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            pm.isIgnoringBatteryOptimizations(packageName)
-        } else true
+        val batteryGranted = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .isIgnoringBatteryOptimizations(packageName)
 
         binding.tvStorageStatus.text = if (storageGranted) getString(R.string.granted) else getString(R.string.not_granted)
         binding.tvStorageStatus.setTextColor(getColor(if (storageGranted) R.color.success else R.color.error))
@@ -255,6 +278,13 @@ class SplashActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     AppLog.e(TAG, "请求存储权限失败", e)
                 }
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                try {
+                    legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    return
+                } catch (e: Exception) {
+                    AppLog.e(TAG, "请求旧版存储权限失败", e)
+                }
             }
         }
 
@@ -265,12 +295,9 @@ class SplashActivity : AppCompatActivity() {
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                requestBatteryOptimization()
-                return
-            }
+        if (!(getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)) {
+            requestBatteryOptimization()
+            return
         }
 
         isRequestingPermissions = false
@@ -318,19 +345,18 @@ class SplashActivity : AppCompatActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("BatteryLife")
     private fun requestBatteryOptimization() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                try {
-                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = android.net.Uri.parse("package:$packageName")
-                    }
-                    batteryPermissionLauncher.launch(intent)
-                    return
-                } catch (e: Exception) {
-                    AppLog.e(TAG, "请求电池优化权限失败", e)
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = android.net.Uri.parse("package:$packageName")
                 }
+                batteryPermissionLauncher.launch(intent)
+                return
+            } catch (e: Exception) {
+                AppLog.e(TAG, "请求电池优化权限失败", e)
             }
         }
         continuePermissionChain()
@@ -384,15 +410,4 @@ class SplashActivity : AppCompatActivity() {
         finish()
     }
 
-    private fun isRootUser(): Boolean {
-        return try {
-            val process = Runtime.getRuntime().exec("su -c id")
-            val reader = process.inputStream.bufferedReader()
-            val output = reader.readLine()
-            reader.close()
-            output?.contains("uid=0") == true
-        } catch (e: Exception) {
-            false
-        }
-    }
 }

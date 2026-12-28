@@ -1,8 +1,9 @@
-﻿package com.swupdater.capture
+package com.swupdater.capture
 
 import android.content.Context
 import com.swupdater.util.AppLog
 import com.swupdater.util.RootCommandUtil
+import org.bouncycastle.asn1.ASN1Sequence
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
@@ -160,7 +161,10 @@ object CertificateManager {
             keyPairGenerator.initialize(KEY_SIZE, SecureRandom())
             val leafKeyPair = keyPairGenerator.generateKeyPair()
 
-            val issuer = X500Name(caCert.subjectX500Principal.name)
+            // 必须直接复用 CA 证书 subject 的 DER 编码，不能经 getName() 字符串往返转换：
+            // BouncyCastle 解析 RDN 字符串时会改变 RDN 顺序，导致叶子证书 issuer 与 CA subject 不相等，
+            // Android 信任锚查找失败（Trust anchor for certification path not found）。
+            val issuer = X500Name.getInstance(ASN1Sequence.getInstance(caCert.subjectX500Principal.encoded))
             val subject = X500Name("CN=$hostname")
 
             val builder = JcaX509v3CertificateBuilder(
@@ -203,12 +207,28 @@ object CertificateManager {
         return File(getCertDir(context), "ca-cert.pem")
     }
 
-    fun getCertSubjectHashOld(context: Context): String? {
+    /**
+     * 计算 Android 系统 CA 证书文件名使用的 subject_hash_old。
+     * 规则与 OpenSSL `x509 -subject_hash_old` 一致：
+     * 对 subject X500Principal 的 DER 编码做 MD5，取前 4 字节按小端组成 32 位整数并格式化为 8 位小写十六进制。
+     * 注意：旧版本误用了 SHA1，这里只保留正确算法；旧文件通过 getLegacyWrongHashOld() 清理。
+     */
+    fun getCertSubjectHashOld(): String? {
+        return computeSubjectHashOld("MD5", "计算证书 hash 失败")
+    }
+
+    /**
+     * 旧版本错误使用 SHA1 计算出的文件名哈希，仅用于安装/卸载时清理历史遗留的错误命名证书文件。
+     */
+    private fun getLegacyWrongHashOld(): String? {
+        return computeSubjectHashOld("SHA1", "计算旧版证书 hash 失败")
+    }
+
+    private fun computeSubjectHashOld(algorithm: String, errorLog: String): String? {
         try {
             val caCert = caCertificate ?: return null
-            val principal = caCert.subjectX500Principal
-            val encoded = principal.encoded
-            val digest = java.security.MessageDigest.getInstance("SHA1")
+            val encoded = caCert.subjectX500Principal.encoded
+            val digest = java.security.MessageDigest.getInstance(algorithm)
             val hash = digest.digest(encoded)
             val hashInt = ((hash[0].toInt() and 0xFF)
                 or ((hash[1].toInt() and 0xFF) shl 8)
@@ -216,13 +236,24 @@ object CertificateManager {
                 or ((hash[3].toInt() and 0xFF) shl 24))
             return String.format("%08x", hashInt)
         } catch (e: Exception) {
-            AppLog.e(TAG, "计算证书 hash 失败", e)
+            AppLog.e(TAG, errorLog, e)
             return null
         }
     }
 
-    fun isCaInstalledInSystem(context: Context): Boolean {
-        val hash = getCertSubjectHashOld(context) ?: return false
+    /** 生成清理历史错误命名证书文件的命令（不存在的文件会被忽略）。 */
+    private fun legacyCleanupCommands(dirs: List<String>? = null): List<String> {
+        val legacyHash = getLegacyWrongHashOld() ?: return emptyList()
+        val targetDirs = dirs ?: if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            listOf(SYSTEM_CERT_DIR, APEX_CERT_DIR)
+        } else {
+            listOf(SYSTEM_CERT_DIR)
+        }
+        return targetDirs.map { "rm -f $it/$legacyHash.0 2>/dev/null || true" }
+    }
+
+    fun isCaInstalledInSystem(): Boolean {
+        val hash = getCertSubjectHashOld() ?: return false
         // Android 14+ 优先检查 APEX 证书目录
         val certDirs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             listOf(APEX_CERT_DIR, SYSTEM_CERT_DIR)
@@ -243,7 +274,7 @@ object CertificateManager {
             return false
         }
 
-        val hash = getCertSubjectHashOld(context) ?: return false
+        val hash = getCertSubjectHashOld() ?: return false
 
         // Android 14+ 需要处理 APEX 证书目录
         val isAndroid14Plus = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
@@ -253,6 +284,7 @@ object CertificateManager {
             "mount -o rw,remount /system",
             "cp '${caCertFile.absolutePath}' $SYSTEM_CERT_DIR/${hash}.0",
             "chmod 644 $SYSTEM_CERT_DIR/${hash}.0",
+            "restorecon $SYSTEM_CERT_DIR/${hash}.0 2>/dev/null || true",
             "mount -o ro,remount /system"
         )
 
@@ -268,11 +300,13 @@ object CertificateManager {
         // 在 /data/local/tmp 创建临时证书目录，然后 bind mount 到系统证书目录
         val tmpDir = "/data/local/tmp/cacerts"
         val certDir = if (isAndroid14Plus) APEX_CERT_DIR else SYSTEM_CERT_DIR
+        val legacyTmpCleanup = legacyCleanupCommands(listOf(tmpDir))
         val method3 = listOf(
             "mkdir -p $tmpDir",
             "cp $certDir/* $tmpDir/ 2>/dev/null || true",
             "cp '${caCertFile.absolutePath}' $tmpDir/${hash}.0",
-            "chmod 644 $tmpDir/${hash}.0",
+            "chmod 644 $tmpDir/${hash}.0"
+        ) + legacyTmpCleanup + listOf(
             "mount -t tmpfs tmpfs $certDir",
             "cp $tmpDir/* $certDir/",
             "chmod 644 $certDir/*",
@@ -286,7 +320,8 @@ object CertificateManager {
             // 先处理 APEX 目录
             "cp $APEX_CERT_DIR/* $tmpDir/ 2>/dev/null || true",
             "cp '${caCertFile.absolutePath}' $tmpDir/${hash}.0",
-            "chmod 644 $tmpDir/${hash}.0",
+            "chmod 644 $tmpDir/${hash}.0"
+        ) + legacyTmpCleanup + listOf(
             "mount -t tmpfs tmpfs $APEX_CERT_DIR",
             "cp $tmpDir/* $APEX_CERT_DIR/",
             "chmod 644 $APEX_CERT_DIR/*",
@@ -297,20 +332,32 @@ object CertificateManager {
             "rm -rf $tmpDir"
         ) else emptyList()
 
-        // 按顺序尝试各种方式
+        // Android 7-9 模拟器通常可直接 remount /system，应优先于 tmpfs 覆盖（避免 SELinux 上下文丢失）
+        val preferRemount = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q
         val methods = mutableListOf<Pair<String, List<String>>>()
         if (isAndroid14Plus) {
             methods.add("方式4(Android14+ APEX bind mount)" to method4)
         }
-        methods.add("方式3(tmpfs bind mount)" to method3)
-        methods.add("方式1(remount /system)" to method1)
+        if (preferRemount) {
+            methods.add("方式1(remount /system)" to method1)
+            methods.add("方式3(tmpfs bind mount)" to method3)
+        } else {
+            methods.add("方式3(tmpfs bind mount)" to method3)
+            methods.add("方式1(remount /system)" to method1)
+        }
         methods.add("方式2(remount /)" to method2)
 
         for ((name, commands) in methods) {
             AppLog.i(TAG, "尝试安装CA证书 - $name")
-            val (success, output) = RootCommandUtil.executeRootCommands(commands)
+            // remount 可写后先清理旧版本错误命名的证书文件
+            val effectiveCommands = if (commands.firstOrNull()?.startsWith("mount -o rw") == true) {
+                listOf(commands.first()) + legacyCleanupCommands() + commands.drop(1)
+            } else {
+                commands
+            }
+            val (success, output) = RootCommandUtil.executeRootCommands(effectiveCommands)
             if (success) {
-                val verifyResult = isCaInstalledInSystem(context)
+                val verifyResult = isCaInstalledInSystem()
                 if (verifyResult) {
                     AppLog.i(TAG, "CA 证书安装成功 ($name)")
                     return true
@@ -326,8 +373,8 @@ object CertificateManager {
         return false
     }
 
-    fun uninstallCaFromSystem(context: Context): Boolean {
-        val hash = getCertSubjectHashOld(context) ?: return false
+    fun uninstallCaFromSystem(): Boolean {
+        val hash = getCertSubjectHashOld() ?: return false
 
         val isAndroid14Plus = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
@@ -348,9 +395,11 @@ object CertificateManager {
         // 方式3：tmpfs bind mount方式卸载
         val tmpDir = "/data/local/tmp/cacerts"
         val certDir = if (isAndroid14Plus) APEX_CERT_DIR else SYSTEM_CERT_DIR
+        val legacyTmpCleanup = legacyCleanupCommands(listOf(tmpDir))
         val method3 = listOf(
             "mkdir -p $tmpDir",
-            "cp $certDir/* $tmpDir/ 2>/dev/null || true",
+            "cp $certDir/* $tmpDir/ 2>/dev/null || true"
+        ) + legacyTmpCleanup + listOf(
             "rm -f $tmpDir/${hash}.0",
             "mount -t tmpfs tmpfs $certDir",
             "cp $tmpDir/* $certDir/ 2>/dev/null || true",
@@ -362,7 +411,8 @@ object CertificateManager {
         // Android 14+ 同时处理 APEX 和传统路径
         val method4 = if (isAndroid14Plus) listOf(
             "mkdir -p $tmpDir",
-            "cp $APEX_CERT_DIR/* $tmpDir/ 2>/dev/null || true",
+            "cp $APEX_CERT_DIR/* $tmpDir/ 2>/dev/null || true"
+        ) + legacyTmpCleanup + listOf(
             "rm -f $tmpDir/${hash}.0",
             "mount -t tmpfs tmpfs $APEX_CERT_DIR",
             "cp $tmpDir/* $APEX_CERT_DIR/ 2>/dev/null || true",
@@ -371,17 +421,28 @@ object CertificateManager {
             "rm -rf $tmpDir"
         ) else emptyList()
 
+        val preferRemount = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q
         val methods = mutableListOf<Pair<String, List<String>>>()
         if (isAndroid14Plus) {
             methods.add("方式4(Android14+ APEX)" to method4)
         }
-        methods.add("方式3(tmpfs bind mount)" to method3)
-        methods.add("方式1(remount /system)" to method1)
+        if (preferRemount) {
+            methods.add("方式1(remount /system)" to method1)
+            methods.add("方式3(tmpfs bind mount)" to method3)
+        } else {
+            methods.add("方式3(tmpfs bind mount)" to method3)
+            methods.add("方式1(remount /system)" to method1)
+        }
         methods.add("方式2(remount /)" to method2)
 
         for ((name, commands) in methods) {
             AppLog.i(TAG, "尝试卸载CA证书 - $name")
-            val (success, output) = RootCommandUtil.executeRootCommands(commands)
+            val effectiveCommands = if (commands.firstOrNull()?.startsWith("mount -o rw") == true) {
+                listOf(commands.first()) + legacyCleanupCommands() + commands.drop(1)
+            } else {
+                commands
+            }
+            val (success, output) = RootCommandUtil.executeRootCommands(effectiveCommands)
             if (success) {
                 AppLog.i(TAG, "CA 证书卸载成功 ($name)")
                 return true

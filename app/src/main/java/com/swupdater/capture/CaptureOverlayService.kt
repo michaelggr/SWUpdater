@@ -1,4 +1,4 @@
-﻿package com.swupdater.capture
+package com.swupdater.capture
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -401,12 +401,10 @@ class CaptureOverlayService : Service() {
      * 权限缺失时通过通知引导用户去设置
      */
     private fun hasOverlayPermission(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (!android.provider.Settings.canDrawOverlays(this)) {
-                AppLog.w(TAG, "没有悬浮窗权限，发送通知引导用户授权")
-                showOverlayPermissionNotification()
-                return false
-            }
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            AppLog.w(TAG, "没有悬浮窗权限，发送通知引导用户授权")
+            showOverlayPermissionNotification()
+            return false
         }
         return true
     }

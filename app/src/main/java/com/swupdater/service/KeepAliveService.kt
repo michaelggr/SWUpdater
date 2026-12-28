@@ -1,4 +1,4 @@
-﻿package com.swupdater.service
+package com.swupdater.service
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -18,9 +18,12 @@ import com.swupdater.R
 import com.swupdater.receiver.BootReceiver
 import com.swupdater.ui.MainActivity
 import com.swupdater.util.AppLog
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
+import com.swupdater.util.RootCommandUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class KeepAliveService : Service() {
 
@@ -33,8 +36,6 @@ class KeepAliveService : Service() {
         private const val PREF_KEEP_ALIVE_ENABLED = "pref_keep_alive_enabled"
         private const val PREF_BOOT_AUTO_START = "pref_boot_auto_start"
         private const val PREF_ROOT_KEEP_ALIVE = "pref_root_keep_alive"
-
-        private const val HEARTBEAT_INTERVAL_MINUTES = 15L
 
         fun start(context: Context) {
             val intent = Intent(context, KeepAliveService::class.java)
@@ -88,32 +89,28 @@ class KeepAliveService : Service() {
             prefs.edit().putBoolean(PREF_ROOT_KEEP_ALIVE, enabled).apply()
         }
 
+        @android.annotation.SuppressLint("BatteryLife")
         fun requestIgnoreBatteryOptimization(context: Context): Boolean {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                    try {
-                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                            data = Uri.parse("package:${context.packageName}")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(intent)
-                        AppLog.i(TAG, "已请求忽略电池优化")
-                        return true
-                    } catch (e: Exception) {
-                        AppLog.e(TAG, "请求忽略电池优化失败: ${e.message}")
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                try {
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
+                    context.startActivity(intent)
+                    AppLog.i(TAG, "已请求忽略电池优化")
+                    return true
+                } catch (e: Exception) {
+                    AppLog.e(TAG, "请求忽略电池优化失败: ${e.message}")
                 }
             }
             return false
         }
 
         fun isIgnoringBatteryOptimization(context: Context): Boolean {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-            }
-            return true
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
         }
 
         fun isDeviceRooted(): Boolean {
@@ -121,8 +118,7 @@ class KeepAliveService : Service() {
         }
     }
 
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var heartbeatExecutor: ScheduledExecutorService? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -130,11 +126,9 @@ class KeepAliveService : Service() {
 
         createNotificationChannel()
         startForegroundCompat()
-        acquireWakeLock()
-        startHeartbeat()
 
         if (isRootKeepAliveEnabled(this)) {
-            applyRootKeepAlive()
+            serviceScope.launch { applyRootKeepAlive() }
         }
     }
 
@@ -151,6 +145,7 @@ class KeepAliveService : Service() {
             AppLog.i(TAG, "已确保定期检查任务调度，间隔: ${intervalHours}h")
         }
 
+        // START_STICKY 由系统在需要时重建服务，无需在 onDestroy 中自重启
         return START_STICKY
     }
 
@@ -158,24 +153,8 @@ class KeepAliveService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        serviceScope.cancel()
         AppLog.i(TAG, "保活服务销毁")
-
-        releaseWakeLock()
-        stopHeartbeat()
-
-        if (isEnabled(this)) {
-            AppLog.w(TAG, "保活仍启用，尝试重启服务")
-            try {
-                val restartIntent = Intent(this, KeepAliveService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(restartIntent)
-                } else {
-                    startService(restartIntent)
-                }
-            } catch (e: Exception) {
-                AppLog.e(TAG, "重启服务失败: ${e.message}")
-            }
-        }
     }
 
     private fun startForegroundCompat() {
@@ -185,7 +164,8 @@ class KeepAliveService : Service() {
                 buildNotification(),
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
+            @Suppress("DEPRECATION")
             startForeground(NOTIFICATION_ID, buildNotification())
         }
     }
@@ -226,86 +206,26 @@ class KeepAliveService : Service() {
             .build()
     }
 
-    private fun acquireWakeLock() {
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "SWUpdater::KeepAliveWakeLock"
-            ).apply {
-                acquire(6 * 60 * 60 * 1000L)
-            }
-            AppLog.i(TAG, "WakeLock 已获取，最长持有 6h")
-        } catch (e: Exception) {
-            AppLog.e(TAG, "获取 WakeLock 失败: ${e.message}")
-        }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            wakeLock?.let {
-                if (it.isHeld) {
-                    it.release()
-                    AppLog.i(TAG, "WakeLock 已释放")
-                }
-            }
-        } catch (e: Exception) {
-            AppLog.e(TAG, "释放 WakeLock 失败: ${e.message}")
-        }
-    }
-
-    private fun startHeartbeat() {
-        heartbeatExecutor = Executors.newSingleThreadScheduledExecutor()
-        heartbeatExecutor?.scheduleAtFixedRate({
-            try {
-                wakeLock?.let {
-                    if (!it.isHeld) {
-                        it.acquire(6 * 60 * 60 * 1000L)
-                    }
-                }
-
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIFICATION_ID, buildNotification())
-
-                AppLog.d(TAG, "心跳检测正常")
-            } catch (e: Exception) {
-                AppLog.e(TAG, "心跳异常: ${e.message}")
-            }
-        }, HEARTBEAT_INTERVAL_MINUTES, HEARTBEAT_INTERVAL_MINUTES, TimeUnit.MINUTES)
-
-        AppLog.i(TAG, "心跳机制已启动，间隔: ${HEARTBEAT_INTERVAL_MINUTES}min")
-    }
-
-    private fun stopHeartbeat() {
-        heartbeatExecutor?.shutdownNow()
-        heartbeatExecutor = null
-        AppLog.i(TAG, "心跳机制已停止")
-    }
-
     private fun applyRootKeepAlive() {
         if (!isDeviceRooted()) {
             AppLog.w(TAG, "设备未 Root，无法使用 Root 保活")
             return
         }
 
-        try {
-            val commands = arrayOf(
-                "echo 0 > /proc/self/oom_score_adj",
-                "renice -20 ${android.os.Process.myPid()}"
-            )
+        val pid = android.os.Process.myPid()
+        val commands = listOf(
+            "echo 0 > /proc/$pid/oom_score_adj",
+            "renice -20 $pid"
+        )
 
-            for (cmd in commands) {
-                val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-                val exitCode = process.waitFor()
-                if (exitCode == 0) {
-                    AppLog.i(TAG, "Root 命令执行成功: $cmd")
-                } else {
-                    AppLog.w(TAG, "Root 命令执行失败: $cmd, exitCode=$exitCode")
-                }
+        for (cmd in commands) {
+            val (success, output) = RootCommandUtil.executeRootCommand(cmd)
+            if (success) {
+                AppLog.i(TAG, "Root 保活命令执行成功: $cmd")
+            } else {
+                AppLog.w(TAG, "Root 保活命令执行失败: $cmd → $output")
             }
-            AppLog.i(TAG, "Root 保活配置完成 (OOM优先级 + 进程优先级)")
-        } catch (e: Exception) {
-            AppLog.e(TAG, "Root 保活失败: ${e.message}")
         }
+        AppLog.i(TAG, "Root 保活配置完成 (OOM优先级 + 进程优先级)")
     }
 }
