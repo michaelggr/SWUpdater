@@ -2,7 +2,6 @@ package com.swupdater.ui
 
 import android.os.Bundle
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.DropDownPreference
@@ -15,8 +14,10 @@ import com.swupdater.network.VersionCheckService
 import com.swupdater.util.AppLog
 import com.swupdater.util.AppInfoUtil
 import com.swupdater.util.FileUtil
+import com.swupdater.util.DynamicColorManager
 import com.swupdater.util.ThemeManager
 import com.swupdater.util.WallpaperManager
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,7 +26,10 @@ import kotlinx.coroutines.withContext
 class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        com.swupdater.util.ThemeManager.applyTheme(this)
+        if (ThemeManager.applyTheme(this)) {
+            recreate()
+            return
+        }
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
@@ -44,25 +48,83 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
             val context = preferenceManager.context
             val screen = preferenceManager.createPreferenceScreen(context)
 
-            // === 外观设置 ===
+            // === 外观设置（Material 3 Expressive + 动态取色） ===
             val appearanceCategory = androidx.preference.PreferenceCategory(context).apply {
-                title = "外观"
+                title = "外观与动态取色"
             }
             screen.addPreference(appearanceCategory)
 
-            // 主题风格（魔灵/简洁/暗夜/樱花）
+            // 动态取色总开关
+            SwitchPreferenceCompat(context).apply {
+                key = "pref_dynamic_color"
+                title = "动态取色（Material You）"
+                summary = if (DynamicColorManager.isEnabled(requireContext())) {
+                    DynamicColorManager.describeSeed(requireContext())
+                } else {
+                    "已关闭，使用下方静态主题"
+                }
+                setDefaultValue(true)
+                setOnPreferenceChangeListener { _, newValue ->
+                    DynamicColorManager.setEnabled(requireContext(), newValue as Boolean)
+                    Toast.makeText(
+                        requireContext(),
+                        if (newValue) "已开启动态取色：${DynamicColorManager.describeSeed(requireContext())}" else "已关闭动态取色",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    requireActivity().recreate()
+                    true
+                }
+                appearanceCategory.addPreference(this)
+            }
+
+            // 立即重新从壁纸取色
+            Preference(context).apply {
+                key = "pref_recolor_now"
+                title = "立即重新取色"
+                summary = "重新从当前系统壁纸提取主题色并应用"
+                setOnPreferenceClickListener {
+                    val seed = DynamicColorManager.refreshSeed(requireContext())
+                    Toast.makeText(
+                        requireContext(),
+                        "取色完成：${DynamicColorManager.describeSeed(requireContext())}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    AppLog.i("Settings", "手动重新取色: #${String.format("%06X", seed and 0xFFFFFF)}")
+                    requireActivity().recreate()
+                    true
+                }
+                appearanceCategory.addPreference(this)
+            }
+
+            // 深浅色模式
+            DropDownPreference(context).apply {
+                key = "pref_dark_mode"
+                title = "深浅色模式"
+                entries = arrayOf("跟随系统", "浅色模式", "深色模式")
+                entryValues = arrayOf("0", "1", "2")
+                setDefaultValue("0")
+                summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
+                setOnPreferenceChangeListener { _, newValue ->
+                    DynamicColorManager.setDarkMode(requireContext(), (newValue as String).toIntOrNull() ?: 0)
+                    requireActivity().recreate()
+                    true
+                }
+                appearanceCategory.addPreference(this)
+            }
+
+            // 主题风格（动态取色关闭时生效）
             DropDownPreference(context).apply {
                 key = "pref_theme_style"
-                title = "主题风格"
+                title = "静态主题风格"
                 entries = ThemeManager.THEME_OPTIONS
                 entryValues = ThemeManager.THEME_VALUES
-                setDefaultValue(ThemeManager.THEME_GAME)
+                setDefaultValue(ThemeManager.THEME_DYNAMIC)
                 summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
                 setOnPreferenceChangeListener { _, newValue ->
                     val mode = newValue as String
                     ThemeManager.setThemeStyle(requireContext(), mode)
                     AppLog.i("Settings", "主题风格已切换为: ${ThemeManager.getThemeDisplayName(mode)}")
-                    Toast.makeText(requireContext(), "主题已切换，重启应用生效", Toast.LENGTH_SHORT).show()
+                    requireActivity().recreate()
                     true
                 }
                 appearanceCategory.addPreference(this)
@@ -559,7 +621,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
             val logText = AppLog.getLogText()
             val displayText = if (logText.isBlank()) "暂无日志，请先执行一次版本检查" else logText
 
-            AlertDialog.Builder(requireContext())
+            MaterialAlertDialogBuilder(requireContext())
                 .setTitle("检测日志")
                 .setMessage(displayText)
                 .setPositiveButton("确定", null)
@@ -658,7 +720,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
             // 先显示明确的更新确认与「立即下载」按钮，再单独选择下载渠道
             // 注意：AppCompat AlertDialog 同时设置 message 与 items 时，部分机型/主题只渲染 message，
             // 导致下载渠道列表不可见，因此拆成两个对话框。
-            androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            MaterialAlertDialogBuilder(requireContext())
                 .setTitle("发现新版本 v$latestVersion")
                 .setMessage("当前版本: v$currentVersion\n最新版本: v$latestVersion\n\n是否立即下载新版本？")
                 .setPositiveButton("立即下载") { _, _ ->
@@ -678,7 +740,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
 
             val mirrorNames = downloadMirrors.map { it.first }.toTypedArray()
 
-            androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            MaterialAlertDialogBuilder(requireContext())
                 .setTitle("选择下载方式")
                 .setItems(mirrorNames) { _, which ->
                     val url = downloadMirrors[which].second

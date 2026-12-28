@@ -1,78 +1,98 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- ==================== 通用颜色 ==================== -->
-<!-- ==================== 主题1：魔灵风格（默认） ==================== -->
-    <color name="game_primary">#FF1B1464</color>
-    <color name="game_primary_variant">#FF0F0D3D</color>
-    <color name="game_on_primary">#FFFFFFFF</color>
-    <color name="game_secondary">#FFD4A843</color>
+    <!-- ==================== 语义状态色（明暗背景均具备可读性） ==================== -->
+    <color name="status_success">#FF2E9E5B</color>
+    <color name="status_warning">#FFD07A00</color>
+    <color name="status_info">#FF3684D6</color>
+    <color name="status_error">#FFE5484D</color>
+    <color name="status_error_container">#FF5C1C1E</color>
+    <color name="status_success_container">#FF12432B</color>
+    <color name="status_warning_container">#FF513600</color>
+    <color name="status_info_container">#FF123B63</color>
+
+    <!-- ==================== 主题1：魔灵风格（M3 角色映射） ==================== -->
+    <color name="game_primary">#FFC9A0FF</color>
+    <color name="game_primary_variant">#FF52348A</color>
+    <color name="game_on_primary">#FF3A1B6B</color>
+    <color name="game_primary_container">#FF52348A</color>
+    <color name="game_on_primary_container">#FFEADDFF</color>
+    <color name="game_secondary">#FFE8C266</color>
     <color name="game_secondary_variant">#FFB8922E</color>
-    <color name="game_on_secondary">#FF1A1A2E</color>
-<color name="game_background">#FF0A0E27</color>
-    <color name="game_surface">#FF111638</color>
-    <color name="game_surface_variant">#FF1A2050</color>
-<color name="game_on_surface">#FFE8E6F0</color>
-    <color name="game_text_primary">#FFE8E6F0</color>
-    <color name="game_text_secondary">#FF9E9BB0</color>
-    <color name="game_text_hint">#FF6B6880</color>
-    <color name="game_divider">#FF2A2F5A</color>
-<color name="game_card_stroke">#40D4A843</color>
-<color name="game_wallpaper_overlay">#CC0A0E27</color>
-    <color name="game_status_bar">#FF0A0E27</color>
-    <color name="game_success">#FF4CAF50</color>
-    <color name="game_warning">#FFFFC107</color>
-    <color name="game_error">#FFEF5350</color>
-    <color name="game_info">#FF4FC3F7</color>
+    <color name="game_on_secondary">#FF3D2B00</color>
+    <color name="game_secondary_container">#FF5A4410</color>
+    <color name="game_on_secondary_container">#FFFFE9A8</color>
+    <color name="game_tertiary">#FF8CD9FF</color>
+    <color name="game_on_tertiary">#FF00364D</color>
+    <color name="game_tertiary_container">#FF004E6E</color>
+    <color name="game_on_tertiary_container">#FFD3EEFF</color>
+    <color name="game_background">#FF0B0F26</color>
+    <color name="game_surface">#FF141938</color>
+    <color name="game_surface_variant">#FF1E2450</color>
+    <color name="game_on_surface">#FFE8E6F2</color>
+    <color name="game_text_primary">#FFE8E6F2</color>
+    <color name="game_text_secondary">#FFB4B2C8</color>
+    <color name="game_text_hint">#FF8A88A3</color>
+    <color name="game_divider">#FF333A6B</color>
+    <color name="game_card_stroke">#40E8C266</color>
+    <color name="game_wallpaper_overlay">#CC0B0F26</color>
+    <color name="game_status_bar">#FF0B0F26</color>
+    <color name="game_success">@color/status_success</color>
+    <color name="game_warning">@color/status_warning</color>
+    <color name="game_error">@color/status_error</color>
+    <color name="game_info">@color/status_info</color>
 
     <!-- ==================== 主题2：简洁风格 ==================== -->
-    <color name="simple_primary">#FF2D2D2D</color>
-    <color name="simple_primary_variant">#FF1A1A1A</color>
-    <color name="simple_on_primary">#FFFFFFFF</color>
+    <color name="simple_primary">#FFA8C7FA</color>
+    <color name="simple_primary_variant">#FF2C3F5A</color>
+    <color name="simple_on_primary">#FF083050</color>
     <color name="simple_secondary">#FF4A90D9</color>
     <color name="simple_secondary_variant">#FF3A7BC8</color>
     <color name="simple_on_secondary">#FFFFFFFF</color>
-<color name="simple_background">#FF121212</color>
+    <color name="simple_background">#FF121212</color>
     <color name="simple_surface">#FF1E1E1E</color>
-<color name="simple_on_surface">#FFE0E0E0</color>
-<color name="simple_status_bar">#FF121212</color>
-<!-- ==================== 主题3：暗夜风格（OLED） ==================== -->
-    <color name="night_primary">#FF000000</color>
-    <color name="night_primary_variant">#FF000000</color>
-    <color name="night_on_primary">#FFFFFFFF</color>
+    <color name="simple_on_surface">#FFE0E0E0</color>
+    <color name="simple_status_bar">#FF121212</color>
+
+    <!-- ==================== 主题3：暗夜风格（OLED） ==================== -->
+    <color name="night_primary">#FF69F0AE</color>
+    <color name="night_primary_variant">#FF003D25</color>
+    <color name="night_on_primary">#FF00341F</color>
     <color name="night_secondary">#FF00E676</color>
     <color name="night_secondary_variant">#FF00C853</color>
     <color name="night_on_secondary">#FF000000</color>
-<color name="night_background">#FF000000</color>
+    <color name="night_background">#FF000000</color>
     <color name="night_surface">#FF0D0D0D</color>
-<color name="night_on_surface">#FFE0E0E0</color>
-<color name="night_status_bar">#FF000000</color>
-<!-- ==================== 主题4：樱花风格 ==================== -->
-    <color name="sakura_primary">#FF3D1A3D</color>
-    <color name="sakura_primary_variant">#FF2A0E2A</color>
-    <color name="sakura_on_primary">#FFFFFFFF</color>
+    <color name="night_on_surface">#FFE0E0E0</color>
+    <color name="night_status_bar">#FF000000</color>
+
+    <!-- ==================== 主题4：樱花风格 ==================== -->
+    <color name="sakura_primary">#FFF48FB1</color>
+    <color name="sakura_primary_variant">#FF702F55</color>
+    <color name="sakura_on_primary">#FF3D1A3D</color>
     <color name="sakura_secondary">#FFF48FB1</color>
     <color name="sakura_secondary_variant">#FFF06292</color>
-    <color name="sakura_on_secondary">#FF2A0E2A</color>
-<color name="sakura_background">#FF1A0A1A</color>
+    <color name="sakura_on_secondary">#FF3D1A3D</color>
+    <color name="sakura_background">#FF1A0A1A</color>
     <color name="sakura_surface">#FF241024</color>
-<color name="sakura_on_surface">#FFF5E6F0</color>
-<color name="sakura_status_bar">#FF1A0A1A</color>
-<!-- ==================== 兼容旧代码的别名（指向游戏风格） ==================== -->
-<color name="on_primary">@color/game_on_primary</color>
+    <color name="sakura_on_surface">#FFF5E6F0</color>
+    <color name="sakura_status_bar">#FF1A0A1A</color>
+
+    <!-- ==================== 兼容旧代码的别名（指向游戏风格） ==================== -->
+    <color name="on_primary">@color/game_on_primary</color>
     <color name="secondary">@color/game_secondary</color>
-<color name="background">@color/game_background</color>
+    <color name="background">@color/game_background</color>
     <color name="surface">@color/game_surface</color>
     <color name="surface_variant">@color/game_surface_variant</color>
-<color name="text_primary">@color/game_text_primary</color>
+    <color name="text_primary">@color/game_text_primary</color>
     <color name="text_secondary">@color/game_text_secondary</color>
     <color name="text_hint">@color/game_text_hint</color>
     <color name="divider">@color/game_divider</color>
-<color name="wallpaper_overlay">@color/game_wallpaper_overlay</color>
-<color name="border_gold">@color/game_card_stroke</color>
+    <color name="wallpaper_overlay">@color/game_wallpaper_overlay</color>
+    <color name="border_gold">@color/game_card_stroke</color>
     <color name="border_blue">#404FC3F7</color>
-<color name="success">@color/game_success</color>
-    <color name="warning">@color/game_warning</color>
+    <color name="success">@color/status_success</color>
+    <color name="warning">@color/status_warning</color>
     <color name="warning_bg">#26FFC107</color>
-    <color name="error">@color/game_error</color>
-    <color name="info">@color/game_info</color>
+    <color name="error">@color/status_error</color>
+    <color name="info">@color/status_info</color>
 </resources>

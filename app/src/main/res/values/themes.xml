@@ -1,146 +1,218 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- ==================== 主题1：魔灵风格（默认） ==================== -->
-    <style name="Theme.SWUpdater.Game" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/game_primary</item>
-        <item name="colorPrimaryVariant">@color/game_primary_variant</item>
-        <item name="colorOnPrimary">@color/game_on_primary</item>
-        <item name="colorSecondary">@color/game_secondary</item>
-        <item name="colorSecondaryVariant">@color/game_secondary_variant</item>
-        <item name="colorOnSecondary">@color/game_on_secondary</item>
-        <item name="android:colorBackground">@color/game_background</item>
-        <item name="colorSurface">@color/game_surface</item>
-        <item name="colorOnSurface">@color/game_on_surface</item>
-        <item name="android:statusBarColor">@color/game_status_bar</item>
-        <item name="android:navigationBarColor">@color/game_background</item>
-        <item name="android:windowBackground">@color/game_background</item>
-        <item name="alertDialogTheme">@style/Theme.SWUpdater.Game.Dialog</item>
+    <!-- ================================================================
+         Material 3 Expressive · 主题入口
+         实际主题由 DynamicColorManager 在运行时按壁纸色相选择
+         Theme.SWUpdater.DynHue{N}.{Light|Dark}（见 themes_dynamic.xml）
+         ================================================================ -->
+
+    <style name="Theme.SWUpdater" parent="Theme.SWUpdater.Magic.Dynamic.Light" />
+
+    <!-- Android 12+ 系统原生 Material You 动态色基础主题 -->
+    <style name="Theme.SWUpdater.Dynamic.Light" parent="Theme.Material3Expressive.DynamicColors.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:windowAnimationStyle">@style/Animation.SWUpdater</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay.v14.Material</item>
+        <item name="materialButtonStyle">@style/Widget.SWUpdater.Button</item>
+        <item name="materialCardViewStyle">@style/Widget.SWUpdater.Card</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.SWUpdater.Dialog</item>
     </style>
 
-    <style name="Theme.SWUpdater.Game.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
-        <item name="android:colorBackground">@color/game_surface</item>
-        <item name="colorOnSurface">@color/game_on_surface</item>
-        <item name="colorPrimary">@color/game_secondary</item>
-        <item name="colorOnPrimary">@color/game_on_secondary</item>
+    <style name="Theme.SWUpdater.Dynamic.Dark" parent="Theme.Material3Expressive.DynamicColors.Dark.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="android:windowAnimationStyle">@style/Animation.SWUpdater</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay.v14.Material</item>
+        <item name="materialButtonStyle">@style/Widget.SWUpdater.Button</item>
+        <item name="materialCardViewStyle">@style/Widget.SWUpdater.Card</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.SWUpdater.Dialog</item>
     </style>
 
-    <!-- ==================== 主题2：简洁风格 ==================== -->
-    <style name="Theme.SWUpdater.Simple" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/simple_primary</item>
-        <item name="colorPrimaryVariant">@color/simple_primary_variant</item>
-        <item name="colorOnPrimary">@color/simple_on_primary</item>
-        <item name="colorSecondary">@color/simple_secondary</item>
-        <item name="colorSecondaryVariant">@color/simple_secondary_variant</item>
-        <item name="colorOnSecondary">@color/simple_on_secondary</item>
-        <item name="android:colorBackground">@color/simple_background</item>
-        <item name="colorSurface">@color/simple_surface</item>
-        <item name="colorOnSurface">@color/simple_on_surface</item>
-        <item name="android:statusBarColor">@color/simple_status_bar</item>
-        <item name="android:navigationBarColor">@color/simple_background</item>
-        <item name="android:windowBackground">@color/simple_background</item>
-        <item name="alertDialogTheme">@style/Theme.SWUpdater.Simple.Dialog</item>
+    <!-- 主题风格静态别名（动态取色关闭时的回退） -->
+    <style name="Theme.SWUpdater.Magic.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Magic.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Simple.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Simple.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Night.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Night.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Sakura.Dynamic.Light" parent="Theme.SWUpdater.DynHue330.Light" />
+    <style name="Theme.SWUpdater.Sakura.Dynamic.Dark" parent="Theme.SWUpdater.DynHue330.Dark" />
+    <style name="Theme.SWUpdater.Magic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Magic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Simple.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Simple.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Night.Light" parent="Theme.SWUpdater.DynHue30.Light" />
+    <style name="Theme.SWUpdater.Night.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Sakura.Light" parent="Theme.SWUpdater.DynHue330.Light" />
+    <style name="Theme.SWUpdater.Sakura.Dark" parent="Theme.SWUpdater.DynHue330.Dark" />
+
+    <!-- ================================================================
+         Material 3 Expressive 组件样式
+         ================================================================ -->
+
+    <!-- 主按钮：Expressive 大圆角胶囊 + 弹性按压 -->
+    <style name="Widget.SWUpdater.Button" parent="Widget.Material3Expressive.Button">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">28dp</item>
+        <item name="iconPadding">10dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.SWUpdater.LabelLarge</item>
+        <item name="iconTint">?attr/colorOnPrimary</item>
+        <item name="rippleColor">?attr/colorOnPrimary</item>
     </style>
 
-    <style name="Theme.SWUpdater.Simple.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
-        <item name="android:colorBackground">@color/simple_surface</item>
-        <item name="colorOnSurface">@color/simple_on_surface</item>
-        <item name="colorPrimary">@color/simple_secondary</item>
-        <item name="colorOnPrimary">@color/simple_on_secondary</item>
+    <!-- 次级按钮：Tonal 胶囊 -->
+    <style name="Widget.SWUpdater.Button.Tonal" parent="Widget.Material3Expressive.Button.TonalButton">
+        <item name="iconTint">?attr/colorOnSecondaryContainer</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">28dp</item>
+        <item name="iconPadding">10dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.SWUpdater.LabelLarge</item>
     </style>
 
-    <!-- ==================== 主题3：暗夜风格（OLED） ==================== -->
-    <style name="Theme.SWUpdater.Night" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/night_primary</item>
-        <item name="colorPrimaryVariant">@color/night_primary_variant</item>
-        <item name="colorOnPrimary">@color/night_on_primary</item>
-        <item name="colorSecondary">@color/night_secondary</item>
-        <item name="colorSecondaryVariant">@color/night_secondary_variant</item>
-        <item name="colorOnSecondary">@color/night_on_secondary</item>
-        <item name="android:colorBackground">@color/night_background</item>
-        <item name="colorSurface">@color/night_surface</item>
-        <item name="colorOnSurface">@color/night_on_surface</item>
-        <item name="android:statusBarColor">@color/night_status_bar</item>
-        <item name="android:navigationBarColor">@color/night_background</item>
-        <item name="android:windowBackground">@color/night_background</item>
-        <item name="alertDialogTheme">@style/Theme.SWUpdater.Night.Dialog</item>
-    </style>
-
-    <style name="Theme.SWUpdater.Night.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
-        <item name="android:colorBackground">@color/night_surface</item>
-        <item name="colorOnSurface">@color/night_on_surface</item>
-        <item name="colorPrimary">@color/night_secondary</item>
-        <item name="colorOnPrimary">@color/night_on_secondary</item>
-    </style>
-
-    <!-- ==================== 主题4：樱花风格 ==================== -->
-    <style name="Theme.SWUpdater.Sakura" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/sakura_primary</item>
-        <item name="colorPrimaryVariant">@color/sakura_primary_variant</item>
-        <item name="colorOnPrimary">@color/sakura_on_primary</item>
-        <item name="colorSecondary">@color/sakura_secondary</item>
-        <item name="colorSecondaryVariant">@color/sakura_secondary_variant</item>
-        <item name="colorOnSecondary">@color/sakura_on_secondary</item>
-        <item name="android:colorBackground">@color/sakura_background</item>
-        <item name="colorSurface">@color/sakura_surface</item>
-        <item name="colorOnSurface">@color/sakura_on_surface</item>
-        <item name="android:statusBarColor">@color/sakura_status_bar</item>
-        <item name="android:navigationBarColor">@color/sakura_background</item>
-        <item name="android:windowBackground">@color/sakura_background</item>
-        <item name="alertDialogTheme">@style/Theme.SWUpdater.Sakura.Dialog</item>
-    </style>
-
-    <style name="Theme.SWUpdater.Sakura.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
-        <item name="android:colorBackground">@color/sakura_surface</item>
-        <item name="colorOnSurface">@color/sakura_on_surface</item>
-        <item name="colorPrimary">@color/sakura_secondary</item>
-        <item name="colorOnPrimary">@color/sakura_on_secondary</item>
-    </style>
-
-    <!-- ==================== 默认主题别名（指向魔灵风格） ==================== -->
-    <style name="Theme.SWUpdater" parent="Theme.SWUpdater.Game" />
-
-    <!-- ==================== 通用组件样式 ==================== -->
-<style name="Widget.SWUpdater.CardView" parent="Widget.MaterialComponents.CardView">
-        <item name="cardCornerRadius">@dimen/corner_md</item>
-        <item name="cardElevation">0dp</item>
-        <item name="contentPadding">@dimen/spacing_md</item>
-    </style>
-
-    <style name="Widget.SWUpdater.Button.Primary" parent="Widget.MaterialComponents.Button">
-        <item name="backgroundTint">?attr/colorSecondary</item>
-        <item name="android:textColor">?attr/colorOnSecondary</item>
-        <item name="cornerRadius">@dimen/corner_sm</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:letterSpacing">0.02</item>
+    <!-- 描边按钮 -->
+    <style name="Widget.SWUpdater.Button.Outlined" parent="Widget.Material3Expressive.Button.OutlinedButton">
+        <item name="iconTint">?attr/colorPrimary</item>
         <item name="android:minHeight">48dp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">24dp</item>
     </style>
 
-<style name="Widget.SWUpdater.Button.Text" parent="Widget.MaterialComponents.Button.TextButton">
-        <item name="android:textColor">?attr/colorSecondary</item>
-        <item name="cornerRadius">@dimen/corner_sm</item>
-        <item name="android:textAllCaps">false</item>
+    <!-- 文本按钮：Expressive -->
+    <style name="Widget.SWUpdater.Button.Text" parent="Widget.Material3Expressive.Button.TextButton">
+        <item name="iconTint">?attr/colorPrimary</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="cornerRadius">24dp</item>
+        <item name="android:textAppearance">@style/TextAppearance.SWUpdater.TitleSmall</item>
     </style>
 
-    <style name="Widget.SWUpdater.ProgressBar" parent="Widget.AppCompat.ProgressBar.Horizontal">
-        <item name="android:progressBackgroundTint">@color/surface_variant</item>
-        <item name="android:progressTint">?attr/colorSecondary</item>
-        <item name="android:minHeight">@dimen/progress_height</item>
-        <item name="android:maxHeight">@dimen/progress_height</item>
+    <!-- 线性进度条 -->
+    <style name="Widget.SWUpdater.ProgressBar" parent="Widget.Material3.LinearProgressIndicator">
+        <item name="trackColor">?attr/colorSurfaceContainerHighest</item>
+        <item name="indicatorColor">?attr/colorPrimary</item>
+        <item name="trackCornerRadius">8dp</item>
+        <item name="trackThickness">10dp</item>
     </style>
 
-    <style name="RoundedIconShape">
+    <!-- 形状：Expressive 大圆角 -->
+    <style name="ShapeAppearance.SWUpdater.Icon" parent="ShapeAppearance.Material3.Corner.Large">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">12dp</item>
+        <item name="cornerSize">28dp</item>
     </style>
 
-    <style name="Widget.SWUpdater.Button.Tonal" parent="Widget.MaterialComponents.Button.UnelevatedButton">
-        <item name="backgroundTint">?attr/colorSecondaryVariant</item>
-        <item name="android:textColor">?attr/colorOnSecondary</item>
-        <item name="cornerRadius">@dimen/corner_sm</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:letterSpacing">0.02</item>
-        <item name="android:minHeight">48dp</item>
+    <style name="ShapeAppearance.SWUpdater.Expressive" parent="ShapeAppearance.Material3.Corner.ExtraLarge">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
     </style>
+
+    <!-- 卡片：Expressive 大圆角 + 分层容器色 -->
+    <style name="Widget.SWUpdater.Card" parent="Widget.Material3.CardView.Elevated">
+        <item name="cardCornerRadius">28dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
+        <item name="strokeColor">?attr/colorOutlineVariant</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="contentPaddingTop">20dp</item>
+        <item name="contentPaddingBottom">20dp</item>
+        <item name="contentPaddingStart">20dp</item>
+        <item name="contentPaddingEnd">20dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <!-- 对话框：Expressive 大圆角 + 动态色 -->
+    <style name="ThemeOverlay.SWUpdater.Dialog" parent="ThemeOverlay.Material3Expressive.MaterialAlertDialog">
+        <item name="colorSurface">?attr/colorSurfaceContainerHigh</item>
+        <item name="colorOnSurface">?attr/colorOnSurface</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.SWUpdater.Button.Tonal</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.Material3Expressive.Button.TextButton.Dialog</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.Material3Expressive.Button.TextButton.Dialog</item>
+    </style>
+
+    <!-- 开关 -->
+    <style name="Widget.SWUpdater.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+        <item name="thumbTint">?attr/colorPrimary</item>
+        <item name="trackTint">?attr/colorSurfaceContainerHighest</item>
+    </style>
+
+    <!-- ================================================================
+         Material 3 Expressive 字阶
+         ================================================================ -->
+    <style name="TextAppearance.SWUpdater.DisplaySmall" parent="TextAppearance.Material3.DisplaySmall">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">34sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.HeadlineLarge" parent="TextAppearance.Material3.HeadlineLarge">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">30sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">22sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">21sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.BodySmall" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.TitleSmall" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">?attr/colorPrimary</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.LabelLarge" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?attr/colorOnPrimary</item>
+    </style>
+    <style name="TextAppearance.SWUpdater.LabelSmall" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+
+    <!-- ================================================================
+         Expressive 页面过渡动画
+         ================================================================ -->
+    <style name="Animation.SWUpdater" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/sw_slide_in_right</item>
+        <item name="android:activityOpenExitAnimation">@anim/sw_fade_out_scale</item>
+        <item name="android:activityCloseEnterAnimation">@anim/sw_fade_in_scale</item>
+        <item name="android:activityCloseExitAnimation">@anim/sw_slide_out_right</item>
+    </style>
+
 </resources>

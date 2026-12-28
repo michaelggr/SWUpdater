@@ -34,6 +34,10 @@ class CaptureService : Service() {
 
         private const val ACTION_START = "com.swupdater.action.START_CAPTURE"
         private const val ACTION_STOP = "com.swupdater.action.STOP_CAPTURE"
+        const val ACTION_CAPTURE_STATE = "com.swupdater.action.CAPTURE_STATE"
+        const val EXTRA_RUNNING = "extra_running"
+        const val EXTRA_SUCCESS = "extra_success"
+        const val EXTRA_SAVED_PATH = "extra_saved_path"
 
         private const val PREFS_NAME = "sw_updater_capture"
         private const val PREF_AUTO_STOP = "capture_auto_stop"
@@ -63,6 +67,19 @@ class CaptureService : Service() {
                 action = ACTION_STOP
             }
             context.startService(intent)
+        }
+
+        fun broadcastState(
+            context: Context,
+            running: Boolean,
+            success: Boolean = false,
+            savedPath: String? = null
+        ) {
+            val intent = Intent(ACTION_CAPTURE_STATE).setPackage(context.packageName)
+                .putExtra(EXTRA_RUNNING, running)
+                .putExtra(EXTRA_SUCCESS, success)
+                .putExtra(EXTRA_SAVED_PATH, savedPath)
+            context.sendBroadcast(intent)
         }
 
         fun isAutoStopEnabled(context: Context): Boolean {
@@ -138,6 +155,7 @@ class CaptureService : Service() {
             startForeground(NOTIFICATION_ID, buildNotification("正在启动抓取服务..."))
         }
         isRunning = true
+        broadcastState(this, running = true)
 
         serviceScope.launch {
             try {
@@ -262,12 +280,15 @@ class CaptureService : Service() {
     }
 
     @Synchronized
-    private fun saveCapturedData(finalSave: Boolean = true) {
+    private fun saveCapturedData(finalSave: Boolean = true, notifySuccess: Boolean = false) {
         if (capturedData.isEmpty()) return
         val version = capturedData.version()
         // 与增量落盘/停止落盘去重；内容有更新时仍会重新写盘
         if (version == lastSavedVersion && lastSavedPath != null) {
-            if (finalSave) CaptureOverlayService.showSuccess(this, lastSavedPath!!)
+            if (finalSave) {
+                CaptureOverlayService.showSuccess(this, lastSavedPath!!)
+                if (notifySuccess) broadcastState(this, running = false, success = true, savedPath = lastSavedPath)
+            }
             return
         }
 
@@ -284,6 +305,7 @@ class CaptureService : Service() {
                 AppLog.i(TAG, "抓取数据已保存: ${shareFile.absolutePath}")
                 // 悬浮窗显示成功+分享按钮
                 CaptureOverlayService.showSuccess(this, shareFile.absolutePath)
+                if (notifySuccess) broadcastState(this, running = false, success = true, savedPath = shareFile.absolutePath)
             } else {
                 AppLog.i(TAG, "登录数据增量快照已保存: ${shareFile.absolutePath}")
             }
@@ -295,9 +317,13 @@ class CaptureService : Service() {
     private fun stopCapture(saveData: Boolean = false) {
         if (!isRunning) return
 
+        // 立即把状态置为停止并通知界面，避免落盘耗时长导致「停止抓取」按钮卡住
+        isRunning = false
+        broadcastState(this, running = false)
+
         serviceScope.launch {
             if (saveData && hasGameData) {
-                saveCapturedData()
+                saveCapturedData(finalSave = true, notifySuccess = true)
             }
             cleanupCapture()
             // stopForeground(int) 从 API 33 才有，低版本用 stopForeground(boolean)

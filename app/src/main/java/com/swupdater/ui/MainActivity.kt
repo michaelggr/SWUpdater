@@ -14,7 +14,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -88,13 +88,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val captureStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != CaptureService.ACTION_CAPTURE_STATE) return
+            updateCaptureUI()
+            val success = intent.getBooleanExtra(CaptureService.EXTRA_SUCCESS, false)
+            if (success) {
+                val path = intent.getStringExtra(CaptureService.EXTRA_SAVED_PATH)
+                val name = path?.substringAfterLast('/') ?: "配置数据"
+                SnackbarHelper.success(binding.root, "抓取成功，已保存：$name", Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
-            ThemeManager.applyTheme(this)
+            if (ThemeManager.applyTheme(this)) {
+                recreate()
+                return
+            }
         } catch (e: Exception) {
-            setTheme(R.style.Theme_SWUpdater_Game)
+            setTheme(R.style.Theme_SWUpdater)
         }
         super.onCreate(savedInstanceState)
+        try {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                captureStateReceiver,
+                android.content.IntentFilter(CaptureService.ACTION_CAPTURE_STATE),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Exception) {
+            AppLog.e(TAG, "注册抓取状态广播失败", e)
+        }
         
         try {
             binding = ActivityMainBinding.inflate(layoutInflater)
@@ -304,7 +330,7 @@ class MainActivity : AppCompatActivity() {
      * Android 8.0+ 严格限制 TYPE_APPLICATION_OVERLAY 必须有此权限
      */
     private fun showOverlayPermissionDialog() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_overlay_permission_title)
             .setMessage(R.string.dialog_overlay_permission_message)
             .setPositiveButton(R.string.dialog_btn_go_settings) { _, _ ->
@@ -492,6 +518,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        try {
+            unregisterReceiver(captureStateReceiver)
+        } catch (_: Exception) {}
         binding.ivWallpaper.setImageBitmap(null)
         currentWallpaperBitmap?.recycle()
         currentWallpaperBitmap = null
@@ -537,7 +566,7 @@ class MainActivity : AppCompatActivity() {
         // 检查是否有存储权限
         if (!WallpaperManager.hasStoragePermission(this)) {
             // 提示需要权限，然后去请求
-            androidx.appcompat.app.AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle("需要存储权限")
                 .setMessage("保存壁纸到公共目录需要存储权限，请授权")
                 .setPositiveButton("去授权") { _, _ ->
@@ -713,8 +742,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSwipeRefresh() {
-        binding.swipeRefresh.setColorSchemeResources(
-            com.google.android.material.R.color.design_default_color_primary
+        binding.swipeRefresh.setColorSchemeColors(
+            com.google.android.material.color.MaterialColors.getColor(
+                binding.swipeRefresh,
+                androidx.appcompat.R.attr.colorPrimary
+            )
         )
         binding.swipeRefresh.setOnRefreshListener {
             viewModel.refreshInstalledInfo()
@@ -748,7 +780,7 @@ class MainActivity : AppCompatActivity() {
 
         val channelNames = channels.map { it.name }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("选择下载渠道")
             .setItems(channelNames) { _, which ->
                 val selectedChannel = channels[which]
@@ -774,24 +806,24 @@ class MainActivity : AppCompatActivity() {
                 when (result) {
                     is UpdateCheckResult.Checking -> {
                         binding.tvStatus.text = getString(R.string.status_checking)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.info)
-                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.info))
+                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_info)
+                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_info))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
                     }
                     is UpdateCheckResult.UpToDate -> {
                         binding.tvLatestVersion.text = result.currentVersion
                         binding.tvStatus.text = getString(R.string.status_up_to_date)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.success)
-                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.success))
+                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_success)
+                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_success))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
                     }
                     is UpdateCheckResult.UpdateAvailable -> {
                         binding.tvLatestVersion.text = result.latestVersion.versionName
                         binding.tvStatus.text = getString(R.string.status_update_available)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.warning)
-                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.warning))
+                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_warning)
+                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_warning))
                         binding.btnDownload.visibility = View.VISIBLE
                         binding.btnDownload.text = getString(R.string.btn_download_update)
                         binding.btnOpenStore.visibility = View.GONE
@@ -802,8 +834,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     is UpdateCheckResult.Error -> {
                         binding.tvStatus.text = getString(R.string.status_error_detail, getString(R.string.status_error), result.message)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.error)
-                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error))
+                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_error)
+                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_error))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
                     }
@@ -840,13 +872,13 @@ class MainActivity : AppCompatActivity() {
                     DownloadState.VERIFYING -> {
                         binding.tvVerifyStatus.visibility = View.VISIBLE
                         binding.tvVerifyStatus.text = getString(R.string.verifying_integrity)
-                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.info))
+                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_info))
                     }
                     DownloadState.VERIFIED -> {
                         AppLog.i("MainActivity", "下载校验通过")
                         binding.tvVerifyStatus.visibility = View.VISIBLE
                         binding.tvVerifyStatus.text = getString(R.string.integrity_pass)
-                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.success))
+                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_success))
                         binding.btnInstall.visibility = View.VISIBLE
 
                         // 与 DownloadService 竞争一次自动安装权，避免重复静默安装
@@ -870,7 +902,7 @@ class MainActivity : AppCompatActivity() {
                         AppLog.e("MainActivity", "下载校验失败")
                         binding.tvVerifyStatus.visibility = View.VISIBLE
                         binding.tvVerifyStatus.text = getString(R.string.integrity_fail)
-                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error))
+                        binding.tvVerifyStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_error))
                     }
                     DownloadState.INSTALLING -> {
                         AppLog.i("MainActivity", "正在安装中...")
@@ -879,8 +911,8 @@ class MainActivity : AppCompatActivity() {
                     DownloadState.FAILED -> {
                         AppLog.e("MainActivity", "下载失败")
                         binding.tvStatus.text = getString(R.string.status_error)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.error)
-                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.error))
+                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_error)
+                        binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_error))
                     }
                     else -> {}
                 }
@@ -897,7 +929,7 @@ class MainActivity : AppCompatActivity() {
     private fun showInstallDialog() {
         val latest = viewModel.latestVersion.value
         val progress = viewModel.downloadProgress.value
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_install_title)
             .setMessage(getString(R.string.dialog_install_message,
                 latest?.versionName ?: "未知",
@@ -910,7 +942,7 @@ class MainActivity : AppCompatActivity() {
     private fun attemptInstall() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (!packageManager.canRequestPackageInstalls()) {
-                AlertDialog.Builder(this)
+                MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.dialog_permission_title)
                     .setMessage(R.string.dialog_install_permission_message)
                     .setPositiveButton(R.string.dialog_btn_go_settings) { _, _ ->
@@ -952,7 +984,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPermissionDeniedDialog() {
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_permission_title)
             .setMessage(R.string.dialog_storage_permission_message)
             .setPositiveButton(R.string.dialog_btn_go_settings) { _, _ ->

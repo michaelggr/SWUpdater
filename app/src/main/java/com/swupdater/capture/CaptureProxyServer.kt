@@ -6,6 +6,7 @@ import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
 import io.netty.channel.Channel
+import io.netty.channel.ChannelFutureListener
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelInitializer
@@ -28,8 +29,17 @@ import io.netty.handler.ssl.SslContextBuilder
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory
 import io.netty.util.internal.logging.InternalLoggerFactory
 import io.netty.util.internal.logging.JdkLoggerFactory
+import io.netty.resolver.AddressResolver
+import io.netty.resolver.AddressResolverGroup
+import io.netty.resolver.InetNameResolver
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.UnknownHostException
 import java.io.ByteArrayOutputStream
 import java.security.KeyStore
+import io.netty.util.concurrent.Promise
+import io.netty.util.concurrent.EventExecutor
 import javax.net.ssl.KeyManagerFactory
 
 class CaptureProxyServer(
@@ -64,6 +74,47 @@ class CaptureProxyServer(
             // 在创建任何 EventLoopGroup 之前显式改用 JDK 日志。
             InternalLoggerFactory.setDefaultFactory(JdkLoggerFactory.INSTANCE)
         }
+
+        /**
+         * 安全 DNS 解析器：过滤环回/链路本地地址（部分路由器 IPv6 DNS 会把未知域名解析成 ::1），
+         * 并优先使用 IPv4，避免远程连接被拒绝导致游戏提示「无法连接网络」。
+         */
+        private val SAFE_RESOLVER: AddressResolverGroup<InetSocketAddress> =
+            object : AddressResolverGroup<InetSocketAddress>() {
+                override fun newResolver(executor: EventExecutor): AddressResolver<InetSocketAddress> =
+                    object : InetNameResolver(executor) {
+                        private fun safeAddresses(host: String): List<InetAddress> {
+                            val all = InetAddress.getAllByName(host)
+                            val usable = all.filter {
+                                !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress
+                            }
+                            // 绝不退回环回/链路本地地址：连到 ::1 会被拒绝，游戏会直接弹 C:9
+                            return usable.sortedBy { if (it is Inet4Address) 0 else 1 }
+                        }
+
+                        override fun doResolve(inetHost: String, promise: Promise<InetAddress>) {
+                            executor.execute {
+                                try {
+                                    val list = safeAddresses(inetHost)
+                                    if (list.isEmpty()) promise.tryFailure(UnknownHostException(inetHost))
+                                    else promise.trySuccess(list.first())
+                                } catch (e: Exception) {
+                                    promise.tryFailure(e)
+                                }
+                            }
+                        }
+
+                        override fun doResolveAll(inetHost: String, promise: Promise<List<InetAddress>>) {
+                            executor.execute {
+                                try {
+                                    promise.trySuccess(safeAddresses(inetHost))
+                                } catch (e: Exception) {
+                                    promise.tryFailure(e)
+                                }
+                            }
+                        }
+                    }.asAddressResolver()
+            }
 
         // 游戏相关域名（参考 sw-exporter 的配置）
         val GAME_DOMAINS = setOf(
@@ -573,6 +624,7 @@ class CaptureProxyServer(
     ) {
         val bootstrap = Bootstrap()
         bootstrap.group(workerGroup!!)
+            .resolver(SAFE_RESOLVER)
             .channel(NioSocketChannel::class.java)
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 10000)
             .option(ChannelOption.AUTO_READ, false)
@@ -626,11 +678,18 @@ class CaptureProxyServer(
         }
 
         override fun channelInactive(ctx: ChannelHandlerContext) {
-            relayChannel.close()
+            if (relayChannel.isActive) {
+                relayChannel.writeAndFlush(Unpooled.EMPTY_BUFFER)
+                    .addListener(ChannelFutureListener.CLOSE)
+            }
         }
 
         override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
-            relayChannel.close()
+            AppLog.d(TAG, "直通转发异常(${cause.javaClass.simpleName}: ${cause.message})")
+            if (relayChannel.isActive) {
+                relayChannel.writeAndFlush(Unpooled.EMPTY_BUFFER)
+                    .addListener(ChannelFutureListener.CLOSE)
+            }
         }
     }
 
@@ -647,12 +706,15 @@ class CaptureProxyServer(
             AppLog.d(TAG, "MITM 明文流量($hostname, request=$isRequest): ${bytes.size} 字节")
             logSampleOnce(bytes)
 
-            // 解析服务端响应（主要数据来源）
-            if (!isRequest) {
-                parser.processResponse(bytes, hostname)
-            } else {
-                // 请求方向也传递给解析器，用于提取会话密钥等
-                parser.processRequest(bytes, hostname)
+            // 解析失败绝不能影响流量转发：否则游戏会把连接重置当成「无法连接网络」
+            try {
+                if (!isRequest) {
+                    parser.processResponse(bytes, hostname)
+                } else {
+                    parser.processRequest(bytes, hostname)
+                }
+            } catch (e: Throwable) {
+                AppLog.w(TAG, "游戏数据解析异常（已忽略并继续转发）: $hostname (${e.javaClass.simpleName}: ${e.message})")
             }
 
             if (relayChannel.isActive) {
@@ -661,12 +723,24 @@ class CaptureProxyServer(
         }
 
         override fun channelInactive(ctx: ChannelHandlerContext) {
-            relayChannel.close()
+            // 先把已写入缓冲区的数据发完再关闭，避免响应被截断
+            if (relayChannel.isActive) {
+                relayChannel.writeAndFlush(Unpooled.EMPTY_BUFFER)
+                    .addListener(ChannelFutureListener.CLOSE)
+            }
         }
 
         override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
-            AppLog.d(TAG, "MITM 转发异常($hostname, request=$isRequest): ${cause.message}")
-            relayChannel.close()
+            val msg = cause.message.orEmpty()
+            val benign = cause is javax.net.ssl.SSLException &&
+                (msg.contains("EOFException") || msg.contains("Broken pipe") || msg.contains("Connection reset"))
+            if (!benign) {
+                AppLog.d(TAG, "MITM 转发异常($hostname, request=$isRequest): ${cause.javaClass.simpleName}: $msg")
+            }
+            if (relayChannel.isActive) {
+                relayChannel.writeAndFlush(Unpooled.EMPTY_BUFFER)
+                    .addListener(ChannelFutureListener.CLOSE)
+            }
         }
 
         private fun logSampleOnce(bytes: ByteArray) {

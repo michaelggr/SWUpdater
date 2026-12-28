@@ -198,19 +198,19 @@ class SplashActivity : AppCompatActivity() {
             .isIgnoringBatteryOptimizations(packageName)
 
         binding.tvStorageStatus.text = if (storageGranted) getString(R.string.granted) else getString(R.string.not_granted)
-        binding.tvStorageStatus.setTextColor(getColor(if (storageGranted) R.color.success else R.color.error))
+        binding.tvStorageStatus.setTextColor(getColor(if (storageGranted) R.color.status_success else R.color.status_error))
 
         binding.tvOverlayStatus.text = if (overlayGranted) getString(R.string.granted) else getString(R.string.not_granted)
-        binding.tvOverlayStatus.setTextColor(getColor(if (overlayGranted) R.color.success else R.color.error))
+        binding.tvOverlayStatus.setTextColor(getColor(if (overlayGranted) R.color.status_success else R.color.status_error))
 
         binding.tvInstallStatus.text = if (installGranted) getString(R.string.granted) else getString(R.string.not_granted)
-        binding.tvInstallStatus.setTextColor(getColor(if (installGranted) R.color.success else R.color.error))
+        binding.tvInstallStatus.setTextColor(getColor(if (installGranted) R.color.status_success else R.color.status_error))
 
         binding.tvNotificationStatus.text = if (notificationGranted) getString(R.string.granted) else getString(R.string.not_granted)
-        binding.tvNotificationStatus.setTextColor(getColor(if (notificationGranted) R.color.success else R.color.error))
+        binding.tvNotificationStatus.setTextColor(getColor(if (notificationGranted) R.color.status_success else R.color.status_error))
 
         binding.tvBatteryStatus.text = if (batteryGranted) getString(R.string.granted) else getString(R.string.not_granted)
-        binding.tvBatteryStatus.setTextColor(getColor(if (batteryGranted) R.color.success else R.color.error))
+        binding.tvBatteryStatus.setTextColor(getColor(if (batteryGranted) R.color.status_success else R.color.status_error))
 
         val allGranted = storageGranted && overlayGranted && installGranted && notificationGranted && batteryGranted
         binding.btnRequestPermission.isEnabled = !allGranted

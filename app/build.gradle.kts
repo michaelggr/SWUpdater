@@ -6,8 +6,8 @@ plugins {
 // ========== 版本号（支持 CI 参数注入） ==========
 // CI 环境通过 -PversionName=x.x.x -PversionCode=xxx 注入
 // 本地开发使用 gradle.properties 中的默认值
-val versionNameProp = (project.findProperty("versionName") as? String).orEmpty().ifEmpty { "2.8.5" }
-val versionCodeProp = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 28500
+val versionNameProp = (project.findProperty("versionName") as? String).orEmpty().ifEmpty { "2.8.6" }
+val versionCodeProp = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 28600
 
 android {
     namespace = "com.swupdater"
@@ -115,10 +115,10 @@ dependencies {
     // AndroidX Core
     implementation("androidx.core:core-ktx:1.13.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation("com.google.android.material:material:1.12.0")
+    implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("androidx.preference:preference-ktx:1.3.0-rc01")
 
     // Lifecycle
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.7.0")

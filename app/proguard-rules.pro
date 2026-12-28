@@ -17,6 +17,10 @@
 -keepattributes *Annotation*
 -keep class com.swupdater.model.** { *; }
 
+# MessagePack（内部使用反射/Unsafe，混淆后可能触发 ExceptionInInitializerError）
+-keep class org.msgpack.** { *; }
+-dontwarn org.msgpack.**
+
 # Kotlin Coroutines
 -dontwarn kotlinx.coroutines.**
 
