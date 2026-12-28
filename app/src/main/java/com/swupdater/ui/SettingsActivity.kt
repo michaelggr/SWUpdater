@@ -634,7 +634,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
 
                     val (latestVersion, _) = result
 
-                    if (latestVersion != currentVersion) {
+                    if (com.swupdater.util.AppInfoUtil.isNewerVersion(latestVersion, currentVersion)) {
                         // 有新版本
                         pref?.summary = "v$currentVersion → v$latestVersion 有新版本！"
                         showUpdateDialog(currentVersion, latestVersion)
@@ -655,7 +655,20 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
          * 显示更新对话框，提供多个下载镜像
          */
         private fun showUpdateDialog(currentVersion: String, latestVersion: String) {
-            // 下载链接镜像列表 - 使用直接的 APK 下载地址
+            // 先显示明确的更新确认与「立即下载」按钮，再单独选择下载渠道
+            // 注意：AppCompat AlertDialog 同时设置 message 与 items 时，部分机型/主题只渲染 message，
+            // 导致下载渠道列表不可见，因此拆成两个对话框。
+            androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                .setTitle("发现新版本 v$latestVersion")
+                .setMessage("当前版本: v$currentVersion\n最新版本: v$latestVersion\n\n是否立即下载新版本？")
+                .setPositiveButton("立即下载") { _, _ ->
+                    showDownloadChannelDialog(latestVersion)
+                }
+                .setNegativeButton("稍后", null)
+                .show()
+        }
+
+        private fun showDownloadChannelDialog(latestVersion: String) {
             val downloadMirrors = listOf(
                 "GitHub 下载" to "https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
                 "ghgo 加速" to "https://ghgo.xyz/https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
@@ -666,8 +679,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
             val mirrorNames = downloadMirrors.map { it.first }.toTypedArray()
 
             androidx.appcompat.app.AlertDialog.Builder(requireContext())
-                .setTitle("发现新版本 v$latestVersion")
-                .setMessage("当前版本: v$currentVersion\n最新版本: v$latestVersion\n\n请选择下载方式：")
+                .setTitle("选择下载方式")
                 .setItems(mirrorNames) { _, which ->
                     val url = downloadMirrors[which].second
                     // 直接下载 APK，而不是打开页面
@@ -678,7 +690,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                     )
                     Toast.makeText(requireContext(), "开始下载: ${mirrorNames[which]}", Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("稍后", null)
+                .setNegativeButton("取消", null)
                 .show()
         }
     }
