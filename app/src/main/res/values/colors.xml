@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- ==================== 语义状态色（明暗背景均具备可读性） ==================== -->
-    <color name="status_success">#FF2E9E5B</color>
-    <color name="status_warning">#FFD07A00</color>
-    <color name="status_info">#FF3684D6</color>
-    <color name="status_error">#FFE5484D</color>
-    <color name="status_error_container">#FF5C1C1E</color>
-    <color name="status_success_container">#FF12432B</color>
-    <color name="status_warning_container">#FF513600</color>
-    <color name="status_info_container">#FF123B63</color>
+    <!-- ==================== 语义状态色（浅色） ==================== -->
+    <color name="status_success">#FF1B7A43</color>
+    <color name="status_warning">#FFA85600</color>
+    <color name="status_info">#FF1E63B8</color>
+    <color name="status_error">#FFC42B33</color>
+    <color name="status_success_container">#FFD6F5E0</color>
+    <color name="status_warning_container">#FFFFE9C2</color>
+    <color name="status_info_container">#FFD9EAFF</color>
+    <color name="status_error_container">#FFFFDBDC</color>
+    <color name="status_success_on_container">#FF0A3D20</color>
+    <color name="status_warning_on_container">#FF4A2600</color>
+    <color name="status_info_on_container">#FF0B2E5C</color>
+    <color name="status_error_on_container">#FF5C0F14</color>
 
     <!-- ==================== 主题1：魔灵风格（M3 角色映射） ==================== -->
     <color name="game_primary">#FFC9A0FF</color>

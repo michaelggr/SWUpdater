@@ -91,7 +91,9 @@ object CaptureRepository {
             return null
         }
 
-        val raw = login.filterKeys { it !in DERIVED_KEYS }
+        @Suppress("UNCHECKED_CAST")
+        val raw = (sanitizeValue(login) as? Map<*, *>)
+            ?.filterKeys { (it as? String) !in DERIVED_KEYS } as? Map<String, Any?> ?: emptyMap()
         val sorted = sortUserData(raw)
         val safeName = wizardName.replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_").trim('.', ' ')
         val fileName = "$safeName-$wizardId.json"

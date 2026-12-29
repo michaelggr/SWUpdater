@@ -6,8 +6,8 @@ plugins {
 // ========== 版本号（支持 CI 参数注入） ==========
 // CI 环境通过 -PversionName=x.x.x -PversionCode=xxx 注入
 // 本地开发使用 gradle.properties 中的默认值
-val versionNameProp = (project.findProperty("versionName") as? String).orEmpty().ifEmpty { "2.8.7" }
-val versionCodeProp = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 28700
+val versionNameProp = (project.findProperty("versionName") as? String).orEmpty().ifEmpty { "2.8.9" }
+val versionCodeProp = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 28900
 
 android {
     namespace = "com.swupdater"
@@ -150,6 +150,7 @@ dependencies {
     implementation("io.netty:netty-common:4.1.108.Final")
     implementation("io.netty:netty-handler:4.1.108.Final")
     implementation("io.netty:netty-resolver:4.1.108.Final")
+    implementation("io.netty:netty-resolver-dns:4.1.108.Final")
     implementation("io.netty:netty-transport:4.1.108.Final")
 
     // 单元测试

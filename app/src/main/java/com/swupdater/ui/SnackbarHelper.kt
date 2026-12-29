@@ -1,5 +1,6 @@
 package com.swupdater.ui
 
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -34,27 +35,34 @@ object SnackbarHelper {
         val snackbarView = snackbar.view
         val context = snackbarView.context
         val (bg, fg) = when (type) {
-            SnackbarType.SUCCESS -> R.color.status_success_container to R.color.status_success
-            SnackbarType.ERROR -> R.color.status_error_container to R.color.status_error
-            SnackbarType.WARNING -> R.color.status_warning_container to R.color.status_warning
-            SnackbarType.INFO -> R.color.status_info_container to R.color.status_info
+            SnackbarType.SUCCESS -> R.color.status_success_container to R.color.status_success_on_container
+            SnackbarType.ERROR -> R.color.status_error_container to R.color.status_error_on_container
+            SnackbarType.WARNING -> R.color.status_warning_container to R.color.status_warning_on_container
+            SnackbarType.INFO -> R.color.status_info_container to R.color.status_info_on_container
             SnackbarType.DEFAULT -> 0 to 0
         }
+        val bgColor: Int
+        val fgColor: Int
         if (bg != 0) {
-            snackbarView.setBackgroundColor(ContextCompat.getColor(context, bg))
-            styleTextAndAction(snackbarView, ContextCompat.getColor(context, fg))
+            bgColor = ContextCompat.getColor(context, bg)
+            fgColor = ContextCompat.getColor(context, fg)
         } else {
-            val surface = MaterialColors.getColor(
+            bgColor = MaterialColors.getColor(
                 snackbarView,
                 com.google.android.material.R.attr.colorSurfaceContainerHighest
             )
-            val onSurface = MaterialColors.getColor(
+            fgColor = MaterialColors.getColor(
                 snackbarView,
                 com.google.android.material.R.attr.colorOnSurface
             )
-            snackbarView.setBackgroundColor(surface)
-            styleTextAndAction(snackbarView, onSurface)
         }
+        snackbarView.backgroundTintList = null
+        snackbarView.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(bgColor)
+            cornerRadius = 20f * context.resources.displayMetrics.density
+        }
+        styleTextAndAction(snackbarView, fgColor)
     }
 
     private fun styleTextAndAction(snackbarView: View, color: Int) {

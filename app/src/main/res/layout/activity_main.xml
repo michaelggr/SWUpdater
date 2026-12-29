@@ -52,9 +52,11 @@
         android:id="@+id/swipe_refresh"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginBottom="74dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
         <androidx.core.widget.NestedScrollView
+            android:id="@+id/main_scroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:fillViewport="true"
@@ -69,15 +71,26 @@
                 android:paddingBottom="32dp"
                 android:animateLayoutChanges="true">
 
-                <!-- ========== Hero 状态卡：M3 主色容器 ========== -->
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <LinearLayout
+                        android:id="@+id/page_update"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                <!-- ========== Hero 状态卡：中性容器 + 主色点缀 ========== -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_game_info"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     style="@style/Widget.SWUpdater.Card"
-                    app:cardBackgroundColor="?attr/colorPrimaryContainer"
-                    app:strokeWidth="0dp"
-                    android:layout_marginBottom="16dp">
+                    app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+                    app:strokeColor="?attr/colorOutlineVariant"
+                    app:strokeWidth="1dp"
+                    android:layout_marginBottom="20dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -94,8 +107,8 @@
 
                             <com.google.android.material.imageview.ShapeableImageView
                                 android:id="@+id/iv_game_icon"
-                                android:layout_width="56dp"
-                                android:layout_height="56dp"
+                                android:layout_width="64dp"
+                                android:layout_height="64dp"
                                 android:src="@mipmap/ic_launcher"
                                 app:shapeAppearanceOverlay="@style/ShapeAppearance.SWUpdater.Icon"
                                 android:contentDescription="@string/app_name" />
@@ -112,7 +125,7 @@
                                     android:layout_height="wrap_content"
                                     android:text="@string/game_name"
                                     android:textAppearance="@style/TextAppearance.SWUpdater.TitleLarge"
-                                    android:textColor="?attr/colorOnPrimaryContainer" />
+                                    android:textColor="?attr/colorOnSurface" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
@@ -120,8 +133,7 @@
                                     android:layout_marginTop="2dp"
                                     android:text="@string/app_name"
                                     android:textAppearance="@style/TextAppearance.SWUpdater.BodyMedium"
-                                    android:textColor="?attr/colorOnPrimaryContainer"
-                                    android:alpha="0.78" />
+                                    android:textColor="?attr/colorOnSurfaceVariant" />
 
                             </LinearLayout>
 
@@ -141,7 +153,7 @@
                                 android:layout_weight="1"
                                 android:orientation="vertical"
                                 android:padding="14dp"
-                                android:background="?attr/colorSurfaceContainerLowest"
+                                android:background="@drawable/bg_surface_soft"
                                 android:layout_marginEnd="8dp">
 
                                 <TextView
@@ -168,7 +180,7 @@
                                 android:layout_weight="1"
                                 android:orientation="vertical"
                                 android:padding="14dp"
-                                android:background="?attr/colorSurfaceContainerLowest">
+                                android:background="@drawable/bg_surface_soft">
 
                                 <TextView
                                     android:layout_width="wrap_content"
@@ -197,9 +209,9 @@
                             android:orientation="horizontal"
                             android:gravity="center_vertical"
                             android:layout_marginTop="14dp"
-                            android:paddingHorizontal="14dp"
-                            android:paddingVertical="10dp"
-                            android:background="?attr/colorSurfaceContainerLowest">
+                            android:paddingHorizontal="16dp"
+                            android:paddingVertical="12dp"
+                            android:background="@drawable/bg_surface_soft">
 
                             <View
                                 android:id="@+id/view_status_dot"
@@ -297,6 +309,8 @@
 
                 </LinearLayout>
 
+
+
                 <!-- ========== 下载进度卡 ========== -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_download"
@@ -361,6 +375,49 @@
                             android:visibility="gone"
                             tools:text="@string/verifying_integrity" />
 
+                    <!-- ========== 底部操作 ========== -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center"
+                        android:layout_marginBottom="12dp">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_toolbox"
+                            style="@style/Widget.SWUpdater.Button.Tonal"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="6dp"
+                            android:text="@string/btn_toolbox"
+                            app:icon="@drawable/ic_toolbox"
+                            app:iconGravity="textStart" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_feedback"
+                            style="@style/Widget.SWUpdater.Button.Tonal"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="6dp"
+                            android:text="@string/btn_feedback"
+                            app:icon="@drawable/ic_feedback"
+                            app:iconGravity="textStart" />
+
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tv_design_by"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_horizontal"
+                        android:text="@string/design_by_text"
+                        android:textAppearance="@style/TextAppearance.SWUpdater.LabelSmall"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:background="?attr/selectableItemBackground"
+                        android:padding="10dp" />
                     </LinearLayout>
 
                 </com.google.android.material.card.MaterialCardView>
@@ -398,6 +455,16 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
+                    </LinearLayout>
+
+                    <!-- ========== 壁纸页 ========== -->
+                    <LinearLayout
+                        android:id="@+id/page_wallpaper"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
                 <!-- ========== 壁纸卡 ========== -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_wallpaper"
@@ -418,12 +485,26 @@
                             android:gravity="center_vertical"
                             android:layout_marginBottom="12dp">
 
-                            <TextView
+                            <LinearLayout
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="@string/wallpaper_section_title"
-                                android:textAppearance="@style/TextAppearance.SWUpdater.TitleMedium" />
+                                android:orientation="horizontal"
+                                android:gravity="center_vertical">
+
+                                <ImageView
+                                    android:layout_width="20dp"
+                                    android:layout_height="20dp"
+                                    android:layout_marginEnd="8dp"
+                                    android:src="@drawable/ic_wallpaper_apply"
+                                    app:tint="?attr/colorPrimary" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/wallpaper_section_title"
+                                    android:textAppearance="@style/TextAppearance.SWUpdater.TitleMedium" />
+                            </LinearLayout>
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btn_random_wallpaper"
@@ -455,7 +536,7 @@
                             android:gravity="center"
                             android:text="@string/wallpaper_none_hint"
                             android:textAppearance="@style/TextAppearance.SWUpdater.BodyMedium"
-                            android:background="?attr/colorSurfaceContainerHigh" />
+                            android:background="@drawable/bg_wallpaper_placeholder" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -506,6 +587,16 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
+                    </LinearLayout>
+
+                    <!-- ========== 抓取页 ========== -->
+                    <LinearLayout
+                        android:id="@+id/page_capture"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
                 <!-- ========== 配置抓取卡 ========== -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/card_capture"
@@ -519,11 +610,25 @@
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="@string/capture_section_title"
-                            android:textAppearance="@style/TextAppearance.SWUpdater.TitleMedium" />
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginEnd="8dp"
+                                android:src="@drawable/ic_toolbox"
+                                app:tint="?attr/colorPrimary" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/capture_section_title"
+                                android:textAppearance="@style/TextAppearance.SWUpdater.TitleMedium" />
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tv_capture_status"
@@ -572,7 +677,7 @@
                             android:layout_marginTop="14dp"
                             android:paddingHorizontal="14dp"
                             android:paddingVertical="10dp"
-                            android:background="?attr/colorSurfaceContainerHigh"
+                            android:background="@drawable/bg_wallpaper_placeholder"
                             android:textAppearance="@style/TextAppearance.SWUpdater.LabelSmall"
                             android:visibility="gone" />
 
@@ -580,49 +685,10 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- ========== 底部操作 ========== -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center"
-                    android:layout_marginBottom="12dp">
+                    </LinearLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_toolbox"
-                        style="@style/Widget.SWUpdater.Button.Tonal"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="6dp"
-                        android:text="@string/btn_toolbox"
-                        app:icon="@drawable/ic_toolbox"
-                        app:iconGravity="textStart" />
+                </FrameLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_feedback"
-                        style="@style/Widget.SWUpdater.Button.Tonal"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="6dp"
-                        android:text="@string/btn_feedback"
-                        app:icon="@drawable/ic_feedback"
-                        app:iconGravity="textStart" />
-
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/tv_design_by"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:text="@string/design_by_text"
-                    android:textAppearance="@style/TextAppearance.SWUpdater.LabelSmall"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="?attr/selectableItemBackground"
-                    android:padding="10dp" />
 
             </LinearLayout>
 
@@ -630,4 +696,55 @@
 
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+                <!-- ========== 底部固定分段导航 ========== -->
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/tab_group"
+                    android:layout_width="match_parent"
+                    android:layout_height="74dp"
+                    android:layout_gravity="bottom"
+                    android:background="?attr/colorSurfaceContainerLow"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="10dp"
+                    android:gravity="center"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/tab_update"
+                        style="@style/Widget.SWUpdater.Button.Tonal"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/tab_update"
+                        android:checkable="true" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/tab_wallpaper"
+                        style="@style/Widget.SWUpdater.Button.Tonal"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/tab_wallpaper"
+                        android:checkable="true" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/tab_capture"
+                        style="@style/Widget.SWUpdater.Button.Tonal"
+                        android:layout_width="0dp"
+                        android:layout_height="56dp"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="@string/tab_capture"
+                        android:checkable="true" />
+
+                </com.google.android.material.button.MaterialButtonToggleGroup>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

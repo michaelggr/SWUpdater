@@ -156,4 +156,7 @@
     <string name="dialog_overlay_permission_title">需要悬浮窗权限</string>
     <string name="dialog_overlay_permission_message">抓取功能需要在游戏上层显示状态悬浮窗。\n\n请前往系统设置，找到本应用并开启「显示在其他应用上层」权限。</string>
     <string name="dialog_btn_later_again">稍后再说</string>
+    <string name="tab_update">版本</string>
+    <string name="tab_wallpaper">壁纸</string>
+    <string name="tab_capture">抓取</string>
 </resources>

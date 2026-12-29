@@ -36,21 +36,21 @@
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.SWUpdater.Dialog</item>
     </style>
 
-    <!-- 主题风格静态别名（动态取色关闭时的回退） -->
-    <style name="Theme.SWUpdater.Magic.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Magic.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
-    <style name="Theme.SWUpdater.Simple.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Simple.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
-    <style name="Theme.SWUpdater.Night.Dynamic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Night.Dynamic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <!-- 主题风格静态别名（动态取色关闭时的回退）：4 套不同色相 -->
+    <style name="Theme.SWUpdater.Magic.Dynamic.Light" parent="Theme.SWUpdater.DynHue150.Light" />
+    <style name="Theme.SWUpdater.Magic.Dynamic.Dark" parent="Theme.SWUpdater.DynHue150.Dark" />
+    <style name="Theme.SWUpdater.Simple.Dynamic.Light" parent="Theme.SWUpdater.DynHue240.Light" />
+    <style name="Theme.SWUpdater.Simple.Dynamic.Dark" parent="Theme.SWUpdater.DynHue240.Dark" />
+    <style name="Theme.SWUpdater.Night.Dynamic.Light" parent="Theme.SWUpdater.DynHue210.Light" />
+    <style name="Theme.SWUpdater.Night.Dynamic.Dark" parent="Theme.SWUpdater.DynHue210.Dark" />
     <style name="Theme.SWUpdater.Sakura.Dynamic.Light" parent="Theme.SWUpdater.DynHue330.Light" />
     <style name="Theme.SWUpdater.Sakura.Dynamic.Dark" parent="Theme.SWUpdater.DynHue330.Dark" />
-    <style name="Theme.SWUpdater.Magic.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Magic.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
-    <style name="Theme.SWUpdater.Simple.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Simple.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
-    <style name="Theme.SWUpdater.Night.Light" parent="Theme.SWUpdater.DynHue30.Light" />
-    <style name="Theme.SWUpdater.Night.Dark" parent="Theme.SWUpdater.DynHue30.Dark" />
+    <style name="Theme.SWUpdater.Magic.Light" parent="Theme.SWUpdater.DynHue150.Light" />
+    <style name="Theme.SWUpdater.Magic.Dark" parent="Theme.SWUpdater.DynHue150.Dark" />
+    <style name="Theme.SWUpdater.Simple.Light" parent="Theme.SWUpdater.DynHue240.Light" />
+    <style name="Theme.SWUpdater.Simple.Dark" parent="Theme.SWUpdater.DynHue240.Dark" />
+    <style name="Theme.SWUpdater.Night.Light" parent="Theme.SWUpdater.DynHue210.Light" />
+    <style name="Theme.SWUpdater.Night.Dark" parent="Theme.SWUpdater.DynHue210.Dark" />
     <style name="Theme.SWUpdater.Sakura.Light" parent="Theme.SWUpdater.DynHue330.Light" />
     <style name="Theme.SWUpdater.Sakura.Dark" parent="Theme.SWUpdater.DynHue330.Dark" />
 

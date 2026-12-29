@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -23,6 +24,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.net.Inet4Address
+import java.net.InetSocketAddress
 
 class CaptureService : Service() {
 
@@ -174,7 +177,8 @@ class CaptureService : Service() {
                     AppLog.i(TAG, "CA 证书安装成功")
                 }
 
-                // 启动代理服务器（每条连接由代理内部创建独立解析器）
+                // 注入当前网络 DNS + 公共 DNS 兜底，再启动代理服务器（每条连接由代理内部创建独立解析器）
+                CaptureProxyServer.configureDnsServers(collectDnsServers())
                 proxyServer = CaptureProxyServer(8080, CertificateManager) { command, data ->
                     onGameDataParsed(command, data)
                 }.apply {
@@ -218,6 +222,34 @@ class CaptureService : Service() {
                 stopCapture(saveData = hasGameData)
             }
         }
+    }
+
+    /**
+     * 收集当前网络下发的 IPv4 DNS，并混入公共 DNS 兜底。
+     * 系统解析偶发把域名解析到 fe80::1 等不可用地址，导致游戏连接超时掉线；
+     * 使用「系统 DNS 优先 + 公共 DNS 兜底 + IPv4_ONLY」可显著降低解析故障率。
+     */
+    private fun collectDnsServers(): List<InetSocketAddress> {
+        val systemDns = mutableListOf<InetSocketAddress>()
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val active = cm?.activeNetwork
+            val dnsServers = active?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
+            AppLog.d(TAG, "系统下发 DNS: ${dnsServers.joinToString { it.hostAddress ?: "?" }}")
+            dnsServers.forEach { addr ->
+                if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress &&
+                    !addr.isAnyLocalAddress && !addr.isMulticastAddress
+                ) {
+                    systemDns.add(InetSocketAddress(addr, 53))
+                }
+            }
+        }.onFailure { AppLog.w(TAG, "读取系统 DNS 失败: ${it.message}") }
+
+        val publicDns = listOf("223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8")
+            .map { InetSocketAddress(it, 53) }
+        val merged = (systemDns.take(2) + publicDns).distinctBy { it.hostString }.take(4)
+        AppLog.i(TAG, "代理 DNS 列表: ${merged.joinToString { it.hostString }}")
+        return merged
     }
 
     private fun startMonitoring() {

@@ -14,6 +14,8 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -40,6 +42,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        private const val PREF_PENDING_CAPTURE_SUCCESS = "pending_capture_success"
     }
 
     private lateinit var binding: ActivityMainBinding
@@ -96,8 +99,22 @@ class MainActivity : AppCompatActivity() {
             if (success) {
                 val path = intent.getStringExtra(CaptureService.EXTRA_SAVED_PATH)
                 val name = path?.substringAfterLast('/') ?: "配置数据"
-                SnackbarHelper.success(binding.root, "抓取成功，已保存：$name", Snackbar.LENGTH_LONG).show()
+                // 抓取完成时游戏通常在前台，先持久化成功提示，待用户切回 APP 时再展示
+                PreferenceManager.getDefaultSharedPreferences(context ?: this@MainActivity)
+                    .edit().putString(PREF_PENDING_CAPTURE_SUCCESS, name).apply()
+                showPendingCaptureSuccess()
             }
+        }
+    }
+
+    private fun showPendingCaptureSuccess() {
+        if (!::binding.isInitialized) return
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val name = prefs.getString(PREF_PENDING_CAPTURE_SUCCESS, null) ?: return
+        prefs.edit().remove(PREF_PENDING_CAPTURE_SUCCESS).apply()
+        android.util.Log.i(TAG, "抓取成功提示已展示: $name")
+        binding.root.post {
+            SnackbarHelper.success(binding.root, "抓取成功，已保存：$name", Snackbar.LENGTH_LONG).show()
         }
     }
 
@@ -137,6 +154,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        try { setupTabs() } catch (e: Exception) { AppLog.e(TAG, "setupTabs失败", e) }
         try { setupToolbar() } catch (e: Exception) { AppLog.e(TAG, "setupToolbar失败", e) }
         try { setupSwipeRefresh() } catch (e: Exception) { AppLog.e(TAG, "setupSwipeRefresh失败", e) }
         try { setupButtons() } catch (e: Exception) { AppLog.e(TAG, "setupButtons失败", e) }
@@ -150,6 +168,25 @@ class MainActivity : AppCompatActivity() {
             try { checkAndRequestPermissions() } catch (e: Exception) { AppLog.e(TAG, "checkAndRequestPermissions失败", e) }
             try { loadWallpaperOnStart() } catch (e: Exception) { AppLog.e(TAG, "loadWallpaperOnStart失败", e) }
         }, 300)
+    }
+
+    // ========== 分段导航 ==========
+
+    private fun setupTabs() {
+        binding.tabGroup.check(R.id.tab_update)
+        showPage(R.id.tab_update)
+        binding.tabGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) showPage(checkedId)
+        }
+    }
+
+    private fun showPage(tabId: Int) {
+        AppLog.i(TAG, "切换分区: $tabId")
+        binding.pageUpdate.visibility = if (tabId == R.id.tab_update) View.VISIBLE else View.GONE
+        binding.pageWallpaper.visibility = if (tabId == R.id.tab_wallpaper) View.VISIBLE else View.GONE
+        binding.pageCapture.visibility = if (tabId == R.id.tab_capture) View.VISIBLE else View.GONE
+        binding.mainScroll.scrollTo(0, 0)
+        AppLog.i(TAG, "页面可见性: update=${binding.pageUpdate.visibility} wallpaper=${binding.pageWallpaper.visibility} capture=${binding.pageCapture.visibility}")
     }
 
     // ========== 壁纸功能 ==========
@@ -344,11 +381,22 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun setPrimaryAction(button: MaterialButton, primary: Boolean) {
+        val fillAttr = if (primary) androidx.appcompat.R.attr.colorPrimary else com.google.android.material.R.attr.colorSecondaryContainer
+        val textAttr = if (primary) com.google.android.material.R.attr.colorOnPrimary else com.google.android.material.R.attr.colorOnSecondaryContainer
+        button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            MaterialColors.getColor(button, fillAttr)
+        )
+        button.setTextColor(MaterialColors.getColor(button, textAttr))
+    }
+
     private fun updateCaptureUI() {
         if (!::binding.isInitialized) return
         val running = CaptureService.isRunning
         binding.btnStartCapture.visibility = if (running) View.GONE else View.VISIBLE
         binding.btnStopCapture.visibility = if (running) View.VISIBLE else View.GONE
+        setPrimaryAction(binding.btnStartCapture, false)
+        setPrimaryAction(binding.btnStopCapture, true)
 
         if (running) {
             binding.tvCaptureStatus.text = getString(R.string.capture_running_hint)
@@ -810,6 +858,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_info))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
+                        setPrimaryAction(binding.btnCheckUpdate, true)
                     }
                     is UpdateCheckResult.UpToDate -> {
                         binding.tvLatestVersion.text = result.currentVersion
@@ -818,6 +867,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_success))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
+                        setPrimaryAction(binding.btnCheckUpdate, true)
                     }
                     is UpdateCheckResult.UpdateAvailable -> {
                         binding.tvLatestVersion.text = result.latestVersion.versionName
@@ -826,6 +876,8 @@ class MainActivity : AppCompatActivity() {
                         binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_warning))
                         binding.btnDownload.visibility = View.VISIBLE
                         binding.btnDownload.text = getString(R.string.btn_download_update)
+                        setPrimaryAction(binding.btnCheckUpdate, false)
+                        setPrimaryAction(binding.btnDownload, true)
                         binding.btnOpenStore.visibility = View.GONE
                         if (result.latestVersion.changelog.isNotEmpty()) {
                             binding.cardChangelog.visibility = View.VISIBLE
@@ -838,6 +890,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tvStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_error))
                         binding.btnDownload.visibility = View.GONE
                         binding.btnOpenStore.visibility = View.GONE
+                        setPrimaryAction(binding.btnCheckUpdate, true)
                     }
                 }
             }
@@ -1001,6 +1054,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.refreshInstalledInfo()
         if (::binding.isInitialized) {
             updateCaptureUI()
+            showPendingCaptureSuccess()
         }
     }
 }

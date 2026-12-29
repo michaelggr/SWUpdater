@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 语义状态色（深色） -->
+    <color name="status_success">#FF6EDB9B</color>
+    <color name="status_warning">#FFE0A24C</color>
+    <color name="status_info">#FF7FB8FF</color>
+    <color name="status_error">#FFFF8A8F</color>
+    <color name="status_success_container">#FF12432B</color>
+    <color name="status_warning_container">#FF513600</color>
+    <color name="status_info_container">#FF123B63</color>
+    <color name="status_error_container">#FF5C1C1E</color>
+    <color name="status_success_on_container">#FFA6F2C4</color>
+    <color name="status_warning_on_container">#FFFFDCA8</color>
+    <color name="status_info_on_container">#FFC7E2FF</color>
+    <color name="status_error_on_container">#FFFFC9CB</color>
+</resources>

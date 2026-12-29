@@ -14,8 +14,13 @@ import io.netty.channel.ChannelOption
 import io.netty.channel.SimpleChannelInboundHandler
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.SocketChannel
+import io.netty.channel.socket.nio.NioDatagramChannel
 import io.netty.channel.socket.nio.NioServerSocketChannel
 import io.netty.channel.socket.nio.NioSocketChannel
+import io.netty.resolver.ResolvedAddressTypes
+import io.netty.resolver.dns.DnsNameResolver
+import io.netty.resolver.dns.DnsNameResolverBuilder
+import io.netty.resolver.dns.SequentialDnsServerAddressStreamProvider
 import io.netty.handler.codec.http.DefaultFullHttpResponse
 import io.netty.handler.codec.http.FullHttpRequest
 import io.netty.handler.codec.http.HttpClientCodec
@@ -35,6 +40,7 @@ import io.netty.resolver.InetNameResolver
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.SocketAddress
 import java.net.UnknownHostException
 import java.io.ByteArrayOutputStream
 import java.security.KeyStore
@@ -75,46 +81,131 @@ class CaptureProxyServer(
             InternalLoggerFactory.setDefaultFactory(JdkLoggerFactory.INSTANCE)
         }
 
+        // 默认公共 IPv4 DNS（系统 DNS 不可信或不可用时的兜底）
+        private val DEFAULT_DNS = listOf(
+            InetSocketAddress("223.5.5.5", 53),
+            InetSocketAddress("119.29.29.29", 53),
+            InetSocketAddress("1.1.1.1", 53),
+            InetSocketAddress("8.8.8.8", 53)
+        )
+
+        @Volatile
+        private var preferredDns: List<InetSocketAddress> = emptyList()
+
+        /** 由 CaptureService 在启动代理前注入系统/可信 DNS，避免单一公网 DNS 抖动。 */
+        fun configureDnsServers(servers: List<InetSocketAddress>) {
+            val safe = servers.filter {
+                it.address is Inet4Address && isSafeAddress(it.address) && it.port in 1..65535
+            }.distinct().take(4)
+            preferredDns = safe
+            AppLog.i(TAG, "代理 DNS 配置: ${if (safe.isEmpty()) "默认公共 DNS" else safe.joinToString { it.hostString }}")
+        }
+
+        private fun isSafeAddress(address: InetAddress?): Boolean {
+            if (address == null) return false
+            return !address.isLoopbackAddress &&
+                !address.isLinkLocalAddress &&
+                !address.isAnyLocalAddress &&
+                !address.isMulticastAddress
+        }
+
+        private fun systemDnsFallback(host: String): List<InetAddress> =
+            runCatching { InetAddress.getAllByName(host) }
+                .getOrDefault(emptyArray())
+                .filter { it is Inet4Address && isSafeAddress(it) }
+
         /**
-         * 安全 DNS 解析器：过滤环回/链路本地地址（部分路由器 IPv6 DNS 会把未知域名解析成 ::1），
-         * 并优先使用 IPv4，避免远程连接被拒绝导致游戏提示「无法连接网络」。
+         * 安全 DNS 解析：优先系统/可信 DNS 的 A 记录，失败时回退 Android 系统解析；
+         * 过滤环回/链路本地地址（部分路由器 IPv6 DNS 会把未知域名解析成 ::1），
+         * 保持 IPv4 优先，避免游戏提示「无法连接网络」或掉线。
          */
         private val SAFE_RESOLVER: AddressResolverGroup<InetSocketAddress> =
             object : AddressResolverGroup<InetSocketAddress>() {
-                override fun newResolver(executor: EventExecutor): AddressResolver<InetSocketAddress> =
-                    object : InetNameResolver(executor) {
-                        private fun safeAddresses(host: String): List<InetAddress> {
-                            val all = InetAddress.getAllByName(host)
-                            val usable = all.filter {
-                                !it.isLoopbackAddress && !it.isAnyLocalAddress && !it.isLinkLocalAddress
-                            }
-                            // 绝不退回环回/链路本地地址：连到 ::1 会被拒绝，游戏会直接弹 C:9
-                            return usable.sortedBy { if (it is Inet4Address) 0 else 1 }
-                        }
-
-                        override fun doResolve(inetHost: String, promise: Promise<InetAddress>) {
-                            executor.execute {
-                                try {
-                                    val list = safeAddresses(inetHost)
-                                    if (list.isEmpty()) promise.tryFailure(UnknownHostException(inetHost))
-                                    else promise.trySuccess(list.first())
-                                } catch (e: Exception) {
-                                    promise.tryFailure(e)
-                                }
-                            }
-                        }
-
-                        override fun doResolveAll(inetHost: String, promise: Promise<List<InetAddress>>) {
-                            executor.execute {
-                                try {
-                                    promise.trySuccess(safeAddresses(inetHost))
-                                } catch (e: Exception) {
-                                    promise.tryFailure(e)
-                                }
-                            }
-                        }
-                    }.asAddressResolver()
+                override fun newResolver(executor: EventExecutor): AddressResolver<InetSocketAddress> {
+                    val loop = executor as io.netty.channel.EventLoop
+                    val servers = preferredDns.ifEmpty { DEFAULT_DNS }
+                    val dns = DnsNameResolverBuilder(loop)
+                        .channelType(NioDatagramChannel::class.java)
+                        .nameServerProvider(SequentialDnsServerAddressStreamProvider(*servers.toTypedArray()))
+                        .resolvedAddressTypes(ResolvedAddressTypes.IPV4_ONLY)
+                        .queryTimeoutMillis(2000)
+                        .maxQueriesPerResolve(2)
+                        .build()
+                    return SafeAddressResolver(loop, dns)
+                }
             }
+
+        private class SafeAddressResolver(
+            private val loop: io.netty.channel.EventLoop,
+            private val dns: DnsNameResolver
+        ) : AddressResolver<InetSocketAddress> {
+            override fun resolve(address: SocketAddress): io.netty.util.concurrent.Future<InetSocketAddress> =
+                resolve(address, loop.newPromise())
+
+            override fun resolve(
+                address: SocketAddress,
+                promise: io.netty.util.concurrent.Promise<InetSocketAddress>
+            ): io.netty.util.concurrent.Future<InetSocketAddress> {
+                val target = address as InetSocketAddress
+                dns.resolve(target.hostString).addListener { f: io.netty.util.concurrent.Future<*> ->
+                    val ip = if (f.isSuccess) f.getNow() as? InetAddress else null
+                    if (ip != null && isSafeAddress(ip)) {
+                        promise.trySuccess(InetSocketAddress(ip, target.port))
+                    } else {
+                        loop.execute {
+                            val fallback = systemDnsFallback(target.hostString).firstOrNull()
+                            if (fallback != null) {
+                                AppLog.d(TAG, "DNS 回退系统解析: ${target.hostString} -> ${fallback.hostAddress}")
+                                promise.trySuccess(InetSocketAddress(fallback, target.port))
+                            } else {
+                                promise.tryFailure(
+                                    f.cause() ?: UnknownHostException("无可用 IPv4 地址: ${target.hostString}")
+                                )
+                            }
+                        }
+                    }
+                }
+                return promise
+            }
+
+            override fun resolveAll(address: SocketAddress): io.netty.util.concurrent.Future<List<InetSocketAddress>> =
+                resolveAll(address, loop.newPromise())
+
+            override fun resolveAll(
+                address: SocketAddress,
+                promise: io.netty.util.concurrent.Promise<List<InetSocketAddress>>
+            ): io.netty.util.concurrent.Future<List<InetSocketAddress>> {
+                val target = address as InetSocketAddress
+                dns.resolveAll(target.hostString).addListener { f: io.netty.util.concurrent.Future<*> ->
+                    val ips = if (f.isSuccess) {
+                        (f.getNow() as? List<*>)?.filterIsInstance<InetAddress>()
+                            ?.filter { isSafeAddress(it) } ?: emptyList()
+                    } else emptyList()
+                    if (ips.isNotEmpty()) {
+                        promise.trySuccess(ips.map { InetSocketAddress(it, target.port) })
+                    } else {
+                        loop.execute {
+                            val fallback = systemDnsFallback(target.hostString)
+                                .map { InetSocketAddress(it, target.port) }
+                            if (fallback.isNotEmpty()) promise.trySuccess(fallback)
+                            else promise.tryFailure(
+                                f.cause() ?: UnknownHostException("无可用 IPv4 地址: ${target.hostString}")
+                            )
+                        }
+                    }
+                }
+                return promise
+            }
+
+            override fun isSupported(address: SocketAddress): Boolean = address is InetSocketAddress
+
+            override fun isResolved(address: SocketAddress): Boolean =
+                address is InetSocketAddress && address.address != null
+
+            override fun close() {
+                dns.close()
+            }
+        }
 
         // 游戏相关域名（参考 sw-exporter 的配置）
         val GAME_DOMAINS = setOf(
