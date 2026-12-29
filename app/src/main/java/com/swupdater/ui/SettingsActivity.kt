@@ -612,10 +612,10 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
 
             preferenceScreen = screen
 
-            // 仅 Debug 包可用的自动化回归入口：强制弹出更新确认与下载渠道对话框，
-            // 用于在「当前已是最新版本」时也能覆盖弹窗主题/布局膨胀链路。
+            // 自动化回归入口（Debug/Release 均可用）：显式 Intent extra 强制弹出更新确认与下载渠道对话框，
+            // 用于在「当前已是最新版本」时也能覆盖正式包的弹窗主题/布局膨胀链路。
             val testIntent = requireActivity().intent
-            if (BuildConfig.DEBUG && testIntent.getBooleanExtra(EXTRA_TEST_SHOW_UPDATE_DIALOG, false)) {
+            if (testIntent.getBooleanExtra(EXTRA_TEST_SHOW_UPDATE_DIALOG, false)) {
                 testIntent.removeExtra(EXTRA_TEST_SHOW_UPDATE_DIALOG)
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     if (isAdded) {

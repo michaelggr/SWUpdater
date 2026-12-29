@@ -215,11 +215,6 @@ class Runner:
         m = re.search(r"mResumedActivity:.*?u0 ([\w./]+)", out)
         return m.group(1) if m else ""
 
-    def is_debuggable(self):
-        r = subprocess.run(["adb", "-s", self.serial, "shell", "run-as", PKG, "true"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-        return r.returncode == 0 and "not debuggable" not in (r.stderr or "").lower()
-
     def start_test(self, name):
         r = Result(name)
         self.results.append(r)
@@ -491,11 +486,8 @@ class Runner:
                 self.tap_text("稍后", timeout=6)
                 time.sleep(0.5)
 
-            # 2) Debug 包强制弹出更新确认 + 下载渠道弹窗，覆盖已是最新版本时的弹窗链路
-            if not self.is_debuggable():
-                note = "确认弹窗渲染正常" if outcome == "发现新版本" else "仅验证检查链路"
-                r.detail = f"真实检查={outcome}，{note}；Release 包跳过强制弹窗入口"
-                return self.finish_test(r, t0)
+            # 2) 强制弹出更新确认 + 下载渠道弹窗（正式包同样支持该回归入口），
+            #    覆盖已是最新版本时也必须验证的弹窗主题/布局膨胀链路
             self.sh("am", "force-stop", PKG, check=False)
             self.cmd("logcat", "-c", check=False)
             self.sh("am", "start", "-n", f"{PKG}/.ui.SettingsActivity",
