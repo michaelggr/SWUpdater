@@ -12,6 +12,7 @@
   3. 动态取色设置与重新取色
   4. 停止抓取按钮即时恢复
   5. 完整抓取流程与 sw-exporter 输出格式、敏感字段剔除
+  6. 检查更新：真实版本检查、发现新版本弹窗、下载渠道弹窗（防主题膨胀崩溃）
 """
 
 import argparse
@@ -55,13 +56,38 @@ class Runner:
         if reinstall and apk:
             self.cmd("install", "-r", apk, check=False)
 
+    def reconnect(self):
+        """WiFi ADB 偶发掉线时尝试重连并等待设备就绪。"""
+        if ":" not in self.serial:
+            return False
+        subprocess.run(["adb", "connect", self.serial], capture_output=True, text=True, timeout=15)
+        for _ in range(6):
+            st = subprocess.run(["adb", "-s", self.serial, "get-state"],
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=10)
+            if st.returncode == 0 and st.stdout.strip() == "device":
+                return True
+            time.sleep(1.0)
+        return False
+
     def cmd(self, *args, check=True, timeout=60):
-        r = subprocess.run(["adb", "-s", self.serial, *args],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)
-        if check and r.returncode != 0:
-            raise RuntimeError(f"adb {' '.join(args)} 失败: {r.stdout} {r.stderr}")
-        return r.stdout.strip()
+        for attempt in range(2):
+            try:
+                r = subprocess.run(["adb", "-s", self.serial, *args],
+                                   capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", timeout=timeout)
+            except subprocess.TimeoutExpired:
+                if attempt == 0 and self.reconnect():
+                    continue
+                raise
+            combined = f"{r.stdout}\n{r.stderr}"
+            if attempt == 0 and ("device not found" in combined or "device offline" in combined):
+                if self.reconnect():
+                    continue
+            if check and r.returncode != 0:
+                raise RuntimeError(f"adb {' '.join(args)} 失败: {r.stdout} {r.stderr}")
+            return r.stdout.strip()
+        return ""
 
     def sh(self, *args, check=True, timeout=60):
         return self.cmd("shell", *args, check=check, timeout=timeout)
@@ -146,9 +172,13 @@ class Runner:
     def tap_text(self, text, exact=True, timeout=10):
         end = time.time() + timeout
         while time.time() < end:
-            item = self.find(text)
-            if item and item["bounds"]:
-                x1, y1, x2, y2 = item["bounds"]
+            items = self.dump()
+            # 精确文本优先：避免「立即下载」误命中弹窗正文里的「是否立即下载新版本」
+            cands = [i for i in items if i["bounds"] and i["text"] == text]
+            if not cands:
+                cands = [i for i in items if i["bounds"] and i["text"] and text in i["text"]]
+            if cands:
+                x1, y1, x2, y2 = cands[0]["bounds"]
                 self.sh("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
                 return True
             time.sleep(0.4)
@@ -185,6 +215,11 @@ class Runner:
         m = re.search(r"mResumedActivity:.*?u0 ([\w./]+)", out)
         return m.group(1) if m else ""
 
+    def is_debuggable(self):
+        r = subprocess.run(["adb", "-s", self.serial, "shell", "run-as", PKG, "true"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return r.returncode == 0 and "not debuggable" not in (r.stderr or "").lower()
+
     def start_test(self, name):
         r = Result(name)
         self.results.append(r)
@@ -204,6 +239,7 @@ class Runner:
                 self.test_tabs()
                 self.test_dynamic_color()
                 self.test_settings()
+                self.test_update_check()
                 self.test_manual_stop()
             self.test_full_capture()
             self.test_export_history_share()
@@ -353,6 +389,17 @@ class Runner:
             self.swipe(0.5, 0.2, 0.5, 0.88, 250)
             time.sleep(0.25)
 
+    def scroll_to_text(self, text, max_swipes=16):
+        """从顶部向下滚动，返回首次出现的目标控件。"""
+        self.scroll_to_top(3)
+        for _ in range(max_swipes):
+            item = self.find(text)
+            if item:
+                return item
+            self.swipe(0.5, 0.8, 0.5, 0.3, 200)
+            time.sleep(0.25)
+        raise RuntimeError(f"滚动后仍未找到控件: {text}")
+
     def test_dynamic_color(self):
         r, t0 = self.start_test("动态取色设置")
         try:
@@ -396,6 +443,86 @@ class Runner:
                 r.fail("缺少设置项: " + ", ".join(missing))
             else:
                 r.detail = f"{len(needed)} 项关键设置齐全"
+        except Exception as e:
+            r.fail(str(e))
+        self.finish_test(r, t0)
+
+    def test_update_check(self):
+        r, t0 = self.start_test("检查更新：版本弹窗与下载渠道")
+        try:
+            self.wake()
+            # 1) 真实检查更新链路：点「应用版本」应弹新版本对话框或提示已是最新，不能报检查失败
+            self.sh("am", "force-stop", PKG, check=False)
+            self.cmd("logcat", "-c", check=False)
+            self.sh("am", "start", "-n", f"{PKG}/.ui.SettingsActivity", check=False)
+            time.sleep(1.0)
+            self.scroll_to_text("应用版本")
+            self.tap_text("应用版本", timeout=8)
+            outcome = None
+            deadline = time.time() + 40
+            while time.time() < deadline:
+                joined = " ".join(self.texts())
+                if "发现新版本" in joined:
+                    outcome = "发现新版本"
+                    break
+                if "已是最新版本" in joined:
+                    outcome = "已是最新版本"
+                    break
+                if "检查更新失败" in joined or "检查失败" in joined:
+                    outcome = "检查失败"
+                    break
+                time.sleep(0.5)
+            log = self.sh("logcat", "-d", "-t", "3000", check=False)
+            if "Too many attribute references" in log or "Error inflating" in log:
+                r.fail("检查更新弹窗膨胀失败（主题属性循环引用）")
+                return self.finish_test(r, t0)
+            if outcome is None:
+                r.fail("点击「应用版本」40 秒内未出现任何检查结果")
+                return self.finish_test(r, t0)
+            if outcome == "检查失败":
+                r.fail("检查更新失败（网络或接口异常，见 logcat）")
+                return self.finish_test(r, t0)
+
+            # 若真的发现新版本，验证确认弹窗可正常渲染并关闭
+            if outcome == "发现新版本":
+                if not (self.find("立即下载") and self.find("稍后")):
+                    r.fail("新版本确认弹窗缺少「立即下载」或「稍后」按钮")
+                    return self.finish_test(r, t0)
+                self.tap_text("稍后", timeout=6)
+                time.sleep(0.5)
+
+            # 2) Debug 包强制弹出更新确认 + 下载渠道弹窗，覆盖已是最新版本时的弹窗链路
+            if not self.is_debuggable():
+                note = "确认弹窗渲染正常" if outcome == "发现新版本" else "仅验证检查链路"
+                r.detail = f"真实检查={outcome}，{note}；Release 包跳过强制弹窗入口"
+                return self.finish_test(r, t0)
+            self.sh("am", "force-stop", PKG, check=False)
+            self.cmd("logcat", "-c", check=False)
+            self.sh("am", "start", "-n", f"{PKG}/.ui.SettingsActivity",
+                    "--ez", "sw_test_show_update_dialog", "true", check=False)
+            if not self.wait_text("发现新版本 v9.9.9", 12):
+                r.fail("强制更新弹窗未显示")
+                return self.finish_test(r, t0)
+            dialog_texts = " ".join(self.texts())
+            for need in ("当前版本", "立即下载", "稍后"):
+                if need not in dialog_texts:
+                    r.fail(f"更新确认弹窗缺少「{need}」")
+                    return self.finish_test(r, t0)
+            self.tap_text("立即下载", timeout=8)
+            if not self.wait_text("选择下载方式", 8):
+                r.fail("点击「立即下载」后未出现下载渠道弹窗")
+                return self.finish_test(r, t0)
+            channel_texts = " ".join(self.texts())
+            for need in ("gh-proxy 加速（推荐）", "GitHub 下载", "ghgo 加速", "ghproxy 加速"):
+                if need not in channel_texts:
+                    r.fail(f"下载渠道弹窗缺少「{need}」")
+                    return self.finish_test(r, t0)
+            self.tap_text("取消", timeout=6)
+            log2 = self.sh("logcat", "-d", "-t", "3000", check=False)
+            if "Too many attribute references" in log2 or "Error inflating" in log2:
+                r.fail("更新/渠道弹窗膨胀失败（主题属性循环引用）")
+                return self.finish_test(r, t0)
+            r.detail = f"真实检查={outcome}；强制更新弹窗与 4 个下载渠道渲染正常"
         except Exception as e:
             r.fail(str(e))
         self.finish_test(r, t0)
