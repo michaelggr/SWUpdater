@@ -46,6 +46,18 @@ object CertificateManager {
     // Android 14+ 系统CA证书迁移到 APEX 模块
     private const val APEX_CERT_DIR = "/apex/com.android.conscrypt/cacerts"
 
+    /**
+     * 系统 CA 注入方案支持的 Android API 范围：
+     * - Android 7.0 (API 24) 起应用默认不信任用户 CA，必须把 CA 装进系统证书目录；
+     * - Android 14 (API 34) 起系统 CA 迁移到 APEX 模块 com.android.conscrypt，
+     *   由 Google Play 独立更新且挂载受限，无法可靠注入自签名 CA，因此上限为 Android 13 (API 33)。
+     */
+    const val MIN_CA_SDK = android.os.Build.VERSION_CODES.N
+    const val MAX_CA_SDK = android.os.Build.VERSION_CODES.TIRAMISU
+
+    fun isSupportedCaSdk(sdkInt: Int): Boolean = sdkInt in MIN_CA_SDK..MAX_CA_SDK
+    fun supportsSystemCaInstall(): Boolean = isSupportedCaSdk(android.os.Build.VERSION.SDK_INT)
+
     private val bcProvider = BouncyCastleProvider()
 
     private var caKeyPair: KeyPair? = null

@@ -206,6 +206,8 @@ class Runner:
                 self.test_settings()
                 self.test_manual_stop()
             self.test_full_capture()
+            self.test_export_history_share()
+            self.test_capture_exception_branches()
             if check_release and not capture_only:
                 self.test_release()
         finally:
@@ -412,6 +414,8 @@ class Runner:
             if not self.wait_log("抓取服务启动成功", 30):
                 r.fail("抓取服务未成功启动（见 logcat）")
                 return self.finish_test(r, t0)
+            # 服务就绪广播会异步拉起游戏，等游戏启动完成后再结束，避免拉回主界面后又重启
+            self.wait_log("游戏已启动", 10)
             self.sh("am", "force-stop", GAME, check=False)
             time.sleep(1.5)
             # 服务运行状态从系统服务表确认，再验证「停止抓取」按钮
@@ -516,12 +520,24 @@ class Runner:
                 if not has_unit.strip():
                     r.fail("输出缺少 unit_list（sw-exporter 格式不符）")
                     return self.finish_test(r, t0)
-            # 敏感字段与排序校验：设备端用 grep/awk 扫描，避免整文件回传
-            sensitive = self.cmd("shell",
-                                 f'grep -m1 -E \'"(session_key|access_token|google_id)"\' "{target}"',
-                                 check=False)
-            if sensitive.strip():
-                r.fail("输出包含敏感字段: " + sensitive.strip())
+            # 导出文件对齐用户参考格式：保留 session_key，不得含 access_token/google_id
+            leaked = self.cmd("shell",
+                              f'grep -m1 -E \'"(access_token|google_id)"\' "{target}"',
+                              check=False)
+            if leaked.strip():
+                r.fail("导出文件包含敏感字段: " + leaked.strip())
+                return self.finish_test(r, t0)
+            has_session = self.cmd("shell", f'grep -m1 -o \'"session_key"\' "{target}"', check=False)
+            if not has_session.strip():
+                r.fail("导出文件缺少 session_key（与用户参考格式不一致）")
+                return self.finish_test(r, t0)
+            # 聚合文件仍需彻底脱敏
+            agg_leak = self.cmd("shell",
+                                'grep -m1 -E \'"(session_key|access_token)"\' '
+                                '"/sdcard/Download/SWUpdater/capture/capture_latest.json"',
+                                check=False)
+            if agg_leak.strip():
+                r.fail("聚合文件未脱敏: " + agg_leak.strip())
                 return self.finish_test(r, t0)
             # 从 unit_list 区块内提取前 200 个 unit_id，校验升序
             unit_out = self.cmd("shell",
@@ -536,20 +552,112 @@ class Runner:
             if "ExceptionInInitializerError" in log:
                 r.fail("logcat 中出现 ExceptionInInitializerError")
                 return self.finish_test(r, t0)
-            r.detail = f"{Path(target).name} ({size} B, 前 {len(ids)} 个 unit_id 升序, 无敏感字段)"
+            r.detail = f"{Path(target).name} ({size} B, 前 {len(ids)} 个 unit_id 升序, 保留 session_key, 无 access_token/google_id, 聚合文件已脱敏)"
             # 验证成功提示与按钮恢复（游戏在前台，先拉回主界面触发 onResume 补弹）
             # 成功 Snackbar 只显示 LENGTH_LONG 约 2.7 秒，需高频轮询；补弹后若已消失可看日志确认
-            success_shown = self.wait_text("抓取成功", 6)
+            success_shown = False
+            try:
+                success_shown = self.wait_text("抓取成功", 6)
+            except RuntimeError:
+                pass
             if not success_shown:
                 self.ensure_main_foreground()
                 try:
                     self.go_capture_tab(timeout=15)
+                    success_shown = self.wait_text("抓取成功", 6)
                 except RuntimeError:
                     pass
-                if not self.wait_text("抓取成功", 6):
+                if not success_shown:
                     log2 = self.cmd("logcat", "-d", "-t", "3000", check=False)
                     if "抓取成功提示已展示" not in log2:
                         r.fail("未弹出「抓取成功」提示")
+        except Exception as e:
+            r.fail(str(e))
+        self.finish_test(r, t0)
+
+    def test_export_history_share(self):
+        r, t0 = self.start_test("导出文件历史列表与分享")
+        try:
+            self.ensure_main_foreground()
+            self.go_capture_tab(timeout=30)
+            if not self.wait_text("导出文件历史", 8):
+                r.fail("抓取页未显示「导出文件历史」")
+                return self.finish_test(r, t0)
+            files = self.cmd("shell",
+                             'find /sdcard/Download/SWUpdater/capture -maxdepth 1 -name "*.json"',
+                             check=False).splitlines()
+            exports = [Path(f.strip()).name for f in files
+                       if f.strip() and not Path(f.strip()).name.startswith("capture_")]
+            if not exports:
+                r.fail("导出目录无可分享文件")
+                return self.finish_test(r, t0)
+            self.cmd("logcat", "-c", check=False)
+            self.tap_text("分享", timeout=10)
+            shown = False
+            for _ in range(14):
+                log = self.sh("logcat", "-d", "-t", "400", check=False)
+                focus = self.sh("dumpsys", "window", check=False)
+                if ("已打开分享:" in log or "ResolverActivity" in focus or "Chooser" in focus):
+                    shown = True
+                    break
+                time.sleep(0.5)
+            self.sh("input", "keyevent", "KEYCODE_BACK", check=False)
+            if not shown:
+                r.fail("点击分享后未打开系统分享面板")
+                return self.finish_test(r, t0)
+            r.detail = f"历史列表已显示 {len(exports)} 个导出文件，点击分享成功唤起系统分享"
+        except Exception as e:
+            r.fail(str(e))
+        self.finish_test(r, t0)
+
+    def test_capture_exception_branches(self):
+        r, t0 = self.start_test("异常分支：代理端口占用与 Android 版本门禁")
+        try:
+            sdk = self.sh("getprop", "ro.build.version.sdk", check=False).strip()
+            self.ensure_main_foreground()
+            self.go_capture_tab(timeout=30)
+            texts = " ".join(self.texts())
+            if 24 <= int(sdk or 0) <= 33:
+                if "APEX" in texts:
+                    r.fail("Android 7-13 设备错误显示了 APEX 不支持提示")
+                    return self.finish_test(r, t0)
+                if not self.find("开始抓取"):
+                    r.fail("正常版本下「开始抓取」按钮不可用")
+                    return self.finish_test(r, t0)
+            else:
+                if "APEX" not in texts or self.find("开始抓取"):
+                    r.fail("Android 14+ 设备未禁用抓取或未提示 APEX 不支持")
+                    return self.finish_test(r, t0)
+                r.detail = f"API {sdk} 版本门禁正确拦截"
+                return self.finish_test(r, t0)
+
+            # 占用代理端口模拟启动失败，验证提示与按钮恢复
+            self.sh("am", "force-stop", PKG, check=False)
+            self.cmd("logcat", "-c", check=False)
+            self.sh("su", "-c", "nc -l -p 8080 127.0.0.1 >/dev/null 2>&1 </dev/null &",
+                    check=False, timeout=8)
+            time.sleep(1)
+            try:
+                self.launch(PKG)
+                self.ensure_main_foreground()
+                self.go_capture_tab(timeout=30)
+                self.tap_text("开始抓取", timeout=10)
+                ok = self.wait_text("代理服务器启动失败", 6)
+                log = self.sh("logcat", "-d", "-t", "3000", check=False)
+                if not ok and "CaptureService: 代理服务器启动失败" not in log:
+                    r.fail("端口被占用时未提示启动失败")
+                    return self.finish_test(r, t0)
+                if not self.wait_text("开始抓取", 10):
+                    r.fail("启动失败后「开始抓取」按钮未恢复")
+                    return self.finish_test(r, t0)
+                # 失败时不应拉起游戏
+                foreground = self.sh("dumpsys", "window", check=False)
+                if "com.com2us.smon" in foreground:
+                    r.fail("启动失败后仍错误拉起了游戏")
+                    return self.finish_test(r, t0)
+            finally:
+                self.sh("su", "-c", "pkill -x nc 2>/dev/null || true", check=False)
+            r.detail = f"API {sdk} 门禁正常；8080 被占用时提示启动失败并恢复按钮"
         except Exception as e:
             r.fail(str(e))
         self.finish_test(r, t0)

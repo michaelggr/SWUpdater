@@ -151,6 +151,11 @@
     <string name="capture_service_start_failed">抓取服务启动失败</string>
     <string name="capture_in_progress_hint">抓取中… 请在游戏中完成操作</string>
     <string name="capture_last_result">最近抓取: %1$s · 魔灵:%2$d 符文:%3$d 遗物:%4$d</string>
+    <string name="capture_unsupported_android">当前 Android %1$d 系统证书目录位于 APEX，无法安装系统 CA，抓取功能已禁用（仅支持 Android 7.0–13）</string>
+    <string name="export_history_title">导出文件历史</string>
+    <string name="export_history_empty">暂无导出文件 · 抓取成功后会生成可分享的配置 JSON</string>
+    <string name="export_share">分享</string>
+    <string name="export_share_failed">分享失败，请检查文件是否存在</string>
     <string name="app_start_failed">应用启动失败: %1$s\n%2$s\n请截图并反馈</string>
     <string name="status_error_detail">%1$s: %2$s</string>
     <string name="dialog_overlay_permission_title">需要悬浮窗权限</string>

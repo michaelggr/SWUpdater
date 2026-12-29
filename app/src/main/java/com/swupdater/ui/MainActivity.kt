@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -27,6 +29,7 @@ import com.swupdater.databinding.ActivityMainBinding
 import com.swupdater.model.*
 import com.swupdater.capture.CaptureRepository
 import com.swupdater.capture.CaptureService
+import com.swupdater.capture.CertificateManager
 import com.swupdater.network.DownloadManager
 import com.swupdater.util.AppLog
 import com.swupdater.util.FileUtil
@@ -47,6 +50,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
+    private var captureGuideJob: kotlinx.coroutines.Job? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -95,14 +99,43 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CaptureService.ACTION_CAPTURE_STATE) return
             updateCaptureUI()
+            val error = intent.getStringExtra(CaptureService.EXTRA_ERROR)
+            if (!error.isNullOrBlank()) {
+                // 服务启动失败时立刻中止引导流程，避免误拉起游戏
+                captureGuideJob?.cancel()
+                captureGuideJob = null
+                binding.root.post {
+                    SnackbarHelper.error(binding.root, "❌ $error", Snackbar.LENGTH_LONG).show()
+                }
+                updateCaptureUI()
+                return
+            }
+            if (intent.getBooleanExtra(CaptureService.EXTRA_READY, false)) {
+                // 服务真正就绪后才拉起游戏，避免固定延时的竞态
+                captureGuideJob?.cancel()
+                captureGuideJob = lifecycleScope.launch {
+                    binding.tvCaptureStatus.text = getString(R.string.capture_step3)
+                    SnackbarHelper.info(binding.root, "📋 步骤3：设置iptables流量重定向").show()
+                    delay(500)
+                    binding.tvCaptureStatus.text = getString(R.string.capture_step4)
+                    SnackbarHelper.info(binding.root, "📋 步骤4：启动魔灵召唤").show()
+                    delay(300)
+                    if (CaptureService.isRunning) launchGame()
+                    delay(1500)
+                    binding.tvCaptureStatus.text = getString(R.string.capture_in_progress_hint)
+                    SnackbarHelper.success(binding.root, "✅ 抓取服务已就绪，请在游戏中操作").show()
+                }
+                return
+            }
             val success = intent.getBooleanExtra(CaptureService.EXTRA_SUCCESS, false)
             if (success) {
                 val path = intent.getStringExtra(CaptureService.EXTRA_SAVED_PATH)
-                val name = path?.substringAfterLast('/') ?: "配置数据"
-                // 抓取完成时游戏通常在前台，先持久化成功提示，待用户切回 APP 时再展示
-                PreferenceManager.getDefaultSharedPreferences(context ?: this@MainActivity)
-                    .edit().putString(PREF_PENDING_CAPTURE_SUCCESS, name).apply()
-                showPendingCaptureSuccess()
+                if (!path.isNullOrBlank()) {
+                    // 抓取完成时游戏通常在前台，先持久化成功提示与分享路径，待用户切回 APP 时再展示
+                    PreferenceManager.getDefaultSharedPreferences(context ?: this@MainActivity)
+                        .edit().putString(PREF_PENDING_CAPTURE_SUCCESS, path).apply()
+                    showPendingCaptureSuccess()
+                }
             }
         }
     }
@@ -110,11 +143,19 @@ class MainActivity : AppCompatActivity() {
     private fun showPendingCaptureSuccess() {
         if (!::binding.isInitialized) return
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val name = prefs.getString(PREF_PENDING_CAPTURE_SUCCESS, null) ?: return
+        val path = prefs.getString(PREF_PENDING_CAPTURE_SUCCESS, null) ?: return
         prefs.edit().remove(PREF_PENDING_CAPTURE_SUCCESS).apply()
+        val name = path.substringAfterLast('/')
+        refreshExportHistory()
         android.util.Log.i(TAG, "抓取成功提示已展示: $name")
         binding.root.post {
-            SnackbarHelper.success(binding.root, "抓取成功，已保存：$name", Snackbar.LENGTH_LONG).show()
+            SnackbarHelper.success(binding.root, "抓取成功，已保存：$name", Snackbar.LENGTH_LONG)
+                .setAction(R.string.export_share) {
+                    if (!CaptureRepository.shareCaptureFile(this@MainActivity, path)) {
+                        Toast.makeText(this@MainActivity, R.string.export_share_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .show()
         }
     }
 
@@ -192,17 +233,8 @@ class MainActivity : AppCompatActivity() {
     // ========== 壁纸功能 ==========
 
     private fun setupCapture() {
-        val isRooted = RootInstallHelper.isDeviceRooted()
-
-        if (!isRooted) {
-            binding.tvCaptureStatus.text = getString(R.string.capture_no_root)
-            binding.btnStartCapture.isEnabled = false
-            binding.btnStartCapture.alpha = 0.45f
-        } else {
-            binding.btnStartCapture.alpha = 1.0f
-        }
-
         updateCaptureUI()
+        refreshExportHistory()
 
         binding.btnStartCapture.setOnClickListener {
             // 先做环境检测，有问题就不启动
@@ -228,6 +260,7 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch {
                 delay(1500)
                 updateCaptureUI()
+                refreshExportHistory()
             }
         }
     }
@@ -237,6 +270,15 @@ class MainActivity : AppCompatActivity() {
      * 检测Root权限、CA证书、系统代理、VPN等可能影响抓取的因素
      */
     private fun checkCaptureEnvironment(): CaptureCheckResult {
+        // 0. Android 版本检测（Android 14+ 系统 CA 位于 APEX，无法可靠注入）
+        if (!CertificateManager.supportsSystemCaInstall()) {
+            return CaptureCheckResult(
+                canStart = false,
+                hasWarning = false,
+                message = getString(R.string.capture_unsupported_android, Build.VERSION.SDK_INT)
+            )
+        }
+
         // 1. Root权限检测
         if (!RootInstallHelper.isDeviceRooted()) {
             return CaptureCheckResult(
@@ -313,7 +355,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnStartCapture.visibility = View.GONE
         binding.btnStopCapture.visibility = View.VISIBLE
 
-        lifecycleScope.launch {
+        captureGuideJob?.cancel()
+        captureGuideJob = lifecycleScope.launch {
             // 步骤1：初始化证书
             binding.tvCaptureStatus.text = getString(R.string.capture_step1)
             SnackbarHelper.info(binding.root, "📋 步骤1：初始化CA证书").show()
@@ -323,35 +366,17 @@ class MainActivity : AppCompatActivity() {
             binding.tvCaptureStatus.text = getString(R.string.capture_step2)
             SnackbarHelper.info(binding.root, "📋 步骤2：安装CA证书到系统").show()
 
-            // 启动抓取服务
+            // 启动抓取服务；后续由服务的 ready/error 广播驱动步骤 3/4 或失败提示
             CaptureService.start(this@MainActivity)
 
-            // 等待服务启动
-            delay(2000)
-
-            if (!CaptureService.isRunning) {
+            // 兜底超时：15 秒内既未就绪也未报错，提示启动失败
+            delay(15_000)
+            if (CaptureService.isRunning && binding.tvCaptureStatus.text != getString(R.string.capture_in_progress_hint)) {
                 binding.tvCaptureStatus.text = getString(R.string.capture_service_start_failed)
                 SnackbarHelper.error(binding.root, "抓取服务启动失败，请查看日志").show()
+                CaptureService.stop(this@MainActivity)
                 updateCaptureUI()
-                return@launch
             }
-
-            // 步骤3：设置流量重定向
-            binding.tvCaptureStatus.text = getString(R.string.capture_step3)
-            SnackbarHelper.info(binding.root, "📋 步骤3：设置iptables流量重定向").show()
-            delay(500)
-
-            // 步骤4：启动游戏
-            binding.tvCaptureStatus.text = getString(R.string.capture_step4)
-            SnackbarHelper.info(binding.root, "📋 步骤4：启动魔灵召唤").show()
-            delay(300)
-
-            launchGame()
-
-            // 等待游戏启动
-            delay(1500)
-            binding.tvCaptureStatus.text = getString(R.string.capture_in_progress_hint)
-            SnackbarHelper.success(binding.root, "✅ 抓取服务已就绪，请在游戏中操作").show()
         }
     }
 
@@ -398,13 +423,19 @@ class MainActivity : AppCompatActivity() {
         setPrimaryAction(binding.btnStartCapture, false)
         setPrimaryAction(binding.btnStopCapture, true)
 
+        val caSupported = CertificateManager.supportsSystemCaInstall()
+        val isRooted = if (caSupported) RootInstallHelper.isDeviceRooted() else false
+        binding.btnStartCapture.isEnabled = isRooted
+        binding.btnStartCapture.alpha = if (isRooted) 1.0f else 0.45f
+
         if (running) {
             binding.tvCaptureStatus.text = getString(R.string.capture_running_hint)
         } else {
-            val isRooted = RootInstallHelper.isDeviceRooted()
-            binding.tvCaptureStatus.text = getString(
-                if (isRooted) R.string.capture_ready_hint else R.string.capture_no_root
-            )
+            binding.tvCaptureStatus.text = when {
+                !caSupported -> getString(R.string.capture_unsupported_android, Build.VERSION.SDK_INT)
+                !isRooted -> getString(R.string.capture_no_root)
+                else -> getString(R.string.capture_ready_hint)
+            }
         }
 
         val latest = CaptureRepository.getLatestCapture(this)
@@ -415,6 +446,62 @@ class MainActivity : AppCompatActivity() {
                 R.string.capture_last_result, date, latest.unitCount, latest.runeCount, latest.artifactCount
             )
             binding.tvCaptureLastResult.visibility = View.VISIBLE
+        }
+    }
+
+    /** 刷新 sw-exporter 导出文件历史列表，每项均可一键分享 */
+    private fun refreshExportHistory() {
+        if (!::binding.isInitialized) return
+        val files = CaptureRepository.getExportFiles(this)
+        val container = binding.llExportList
+        container.removeAllViews()
+        binding.tvExportEmpty.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
+
+        val dateFormat = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        for (record in files) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 10, 0, 10)
+                isClickable = true
+                val out = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                if (out.resourceId != 0) setBackgroundResource(out.resourceId)
+            }
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val nameView = TextView(this).apply {
+                text = record.fileName
+                setTextAppearance(this@MainActivity, R.style.TextAppearance_SWUpdater_LabelLarge)
+                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            val metaView = TextView(this).apply {
+                text = "${dateFormat.format(java.util.Date(record.timestamp))} · ${record.sizeBytes / 1024} KB"
+                setTextAppearance(this@MainActivity, R.style.TextAppearance_SWUpdater_LabelSmall)
+                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
+            }
+            info.addView(nameView)
+            info.addView(metaView)
+            val shareBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonTonalStyle).apply {
+                text = getString(R.string.export_share)
+                insetTop = 0
+                insetBottom = 0
+                minimumHeight = (36 * resources.displayMetrics.density).toInt()
+            }
+            row.addView(info)
+            row.addView(shareBtn)
+            val share: () -> Unit = {
+                if (!CaptureRepository.shareCaptureFile(this, record.filePath)) {
+                    Toast.makeText(this, R.string.export_share_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+            shareBtn.setOnClickListener { share() }
+            row.setOnClickListener { share() }
+            container.addView(row)
         }
     }
 
@@ -1054,6 +1141,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.refreshInstalledInfo()
         if (::binding.isInitialized) {
             updateCaptureUI()
+            refreshExportHistory()
             showPendingCaptureSuccess()
         }
     }

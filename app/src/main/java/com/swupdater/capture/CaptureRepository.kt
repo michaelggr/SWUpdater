@@ -1,6 +1,8 @@
 package com.swupdater.capture
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
 import com.google.gson.GsonBuilder
 import com.swupdater.util.AppLog
 import java.io.File
@@ -23,20 +25,28 @@ object CaptureRepository {
 
     /**
      * 聚合抓包文件中必须剔除的会话/令牌字段。
-     * 注意：sw-exporter 单文件 <昵称>-<wizardId>.json 必须保留 session_key 以维持与上游等价，
-     * 因此脱敏仅作用于本软件自用的 capture_时间戳.json 聚合文件。
+     * 注意：sw-exporter 单文件 <昵称>-<wizardId>.json 与用户参考导出文件一致，
+     * 保留 session_key；脱敏仅作用于本软件自用的 capture_时间戳.json 聚合文件。
      */
     private val SENSITIVE_KEYS = setOf(
         "session_key", "access_token", "refresh_token", "auth_token",
         "sessionkey", "accesstoken", "refreshtoken"
     )
 
+    /** sw-exporter 单文件仅需剔除的令牌字段（保留 session_key 以对齐参考导出格式） */
+    private val EXPORTER_SENSITIVE_KEYS = setOf(
+        "access_token", "refresh_token", "auth_token", "accesstoken", "refreshtoken"
+    )
+
     /** 脱敏深拷贝，避免修改 capturedData 中供 sw-exporter 导出的原始 Map */
-    internal fun sanitizeValue(value: Any?): Any? = when (value) {
+    internal fun sanitizeValue(value: Any?): Any? = sanitizeValue(value, SENSITIVE_KEYS)
+
+    /** 按指定敏感键集合做深拷贝，用于区分聚合文件与 sw-exporter 单文件的脱敏策略 */
+    internal fun sanitizeValue(value: Any?, sensitiveKeys: Set<String>): Any? = when (value) {
         is Map<*, *> -> value.entries
-            .filter { (k, _) -> (k as? String)?.lowercase() !in SENSITIVE_KEYS }
-            .associate { (k, v) -> k to sanitizeValue(v) }
-        is List<*> -> value.map { sanitizeValue(it) }
+            .filter { (k, _) -> (k as? String)?.lowercase() !in sensitiveKeys }
+            .associate { (k, v) -> k to sanitizeValue(v, sensitiveKeys) }
+        is List<*> -> value.map { sanitizeValue(it, sensitiveKeys) }
         else -> value
     }
 
@@ -91,8 +101,10 @@ object CaptureRepository {
             return null
         }
 
+        // 与用户提供的 sw-exporter 参考文件保持一致：保留 session_key 等原始字段，
+        // 只剔除本软件派生键与明确的非参考令牌字段。
         @Suppress("UNCHECKED_CAST")
-        val raw = (sanitizeValue(login) as? Map<*, *>)
+        val raw = (sanitizeValue(login, EXPORTER_SENSITIVE_KEYS) as? Map<*, *>)
             ?.filterKeys { (it as? String) !in DERIVED_KEYS } as? Map<String, Any?> ?: emptyMap()
         val sorted = sortUserData(raw)
         val safeName = wizardName.replace(Regex("[\\\\/:*?\"<>|\\r\\n]"), "_").trim('.', ' ')
@@ -246,6 +258,58 @@ object CaptureRepository {
         "unitCount", "runeCount", "artifactCount", "relicCount"
     )
 
+    /**
+     * 列出 sw-exporter 单文件导出历史（<昵称>-<wizardId>.json），按修改时间倒序。
+     * 与聚合抓包文件 capture_*.json 分开，便于用户直接查看和分享。
+     */
+    fun getExportFiles(context: Context): List<ExportFileRecord> {
+        val dir = getCaptureDir(context)
+        if (!dir.exists()) return emptyList()
+        val pattern = Regex("^(.+)-(\\d+)\\.json$")
+        return dir.listFiles()
+            ?.filter { it.isFile && !it.name.startsWith("capture_") && pattern.matches(it.name) }
+            ?.mapNotNull { file ->
+                val m = pattern.matchEntire(file.name) ?: return@mapNotNull null
+                ExportFileRecord(
+                    fileName = file.name,
+                    filePath = file.absolutePath,
+                    timestamp = file.lastModified(),
+                    sizeBytes = file.length(),
+                    wizardName = m.groupValues[1],
+                    wizardId = m.groupValues[2]
+                )
+            }
+            ?.sortedByDescending { it.timestamp }
+            ?: emptyList()
+    }
+
+    /** 通过系统分享面板发送导出文件（FileProvider 授权，兼容 Android 7+） */
+    fun shareCaptureFile(context: Context, filePath: String): Boolean {
+        return try {
+            val file = java.io.File(filePath)
+            if (!file.exists()) {
+                AppLog.w(TAG, "分享文件不存在: $filePath")
+                return false
+            }
+            val uri = FileProvider.getUriForFile(
+                context, "${context.packageName}.fileprovider", file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "分享抓取数据")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(chooser)
+            AppLog.i(TAG, "已打开分享: ${file.name}")
+            true
+        } catch (e: Exception) {
+            AppLog.e(TAG, "分享失败: ${e.message}", e)
+            false
+        }
+    }
+
     fun getCaptureHistory(context: Context): List<CaptureRecord> {
         val captureDir = getCaptureDir(context)
         if (!captureDir.exists()) return emptyList()
@@ -397,4 +461,13 @@ data class CaptureRecord(
     val unitCount: Int,
     val runeCount: Int,
     val artifactCount: Int
+)
+
+data class ExportFileRecord(
+    val fileName: String,
+    val filePath: String,
+    val timestamp: Long,
+    val sizeBytes: Long,
+    val wizardName: String,
+    val wizardId: String
 )

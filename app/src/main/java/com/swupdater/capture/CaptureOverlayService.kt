@@ -20,7 +20,6 @@ import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.content.FileProvider
 import com.swupdater.R
 import com.swupdater.util.AppLog
 import java.io.File
@@ -354,34 +353,7 @@ class CaptureOverlayService : Service() {
     }
 
     private fun shareCaptureFile(filePath: String) {
-        try {
-            val file = File(filePath)
-            if (!file.exists()) {
-                AppLog.e(TAG, "分享文件不存在: $filePath")
-                return
-            }
-
-            val uri = FileProvider.getUriForFile(
-                this,
-                "${packageName}.fileprovider",
-                file
-            )
-
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-
-            startActivity(Intent.createChooser(shareIntent, "分享抓取数据").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-
-            AppLog.i(TAG, "已打开分享: ${file.name}")
-        } catch (e: Exception) {
-            AppLog.e(TAG, "分享失败: ${e.message}")
-        }
+        CaptureRepository.shareCaptureFile(this, filePath)
     }
 
     private fun getStatusText(status: String): String {

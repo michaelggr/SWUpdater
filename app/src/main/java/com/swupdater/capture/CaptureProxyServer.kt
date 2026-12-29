@@ -240,10 +240,11 @@ class CaptureProxyServer(
         )
 
         fun isGameDomain(hostname: String): Boolean {
-            if (EXCLUDED_HOSTS.any { hostname.equals(it, ignoreCase = true) || hostname.endsWith(".$it") }) {
+            val lower = hostname.lowercase(java.util.Locale.ROOT)
+            if (EXCLUDED_HOSTS.any { lower == it || lower.endsWith(".$it") }) {
                 return false
             }
-            return GAME_DOMAINS.any { hostname.equals(it, ignoreCase = true) || hostname.endsWith(".$it") }
+            return GAME_DOMAINS.any { lower == it || lower.endsWith(".$it") }
         }
     }
 

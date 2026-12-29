@@ -41,6 +41,8 @@ class CaptureService : Service() {
         const val EXTRA_RUNNING = "extra_running"
         const val EXTRA_SUCCESS = "extra_success"
         const val EXTRA_SAVED_PATH = "extra_saved_path"
+        const val EXTRA_ERROR = "extra_error"
+        const val EXTRA_READY = "extra_ready"
 
         private const val PREFS_NAME = "sw_updater_capture"
         private const val PREF_AUTO_STOP = "capture_auto_stop"
@@ -76,12 +78,16 @@ class CaptureService : Service() {
             context: Context,
             running: Boolean,
             success: Boolean = false,
-            savedPath: String? = null
+            savedPath: String? = null,
+            error: String? = null,
+            ready: Boolean = false
         ) {
             val intent = Intent(ACTION_CAPTURE_STATE).setPackage(context.packageName)
                 .putExtra(EXTRA_RUNNING, running)
                 .putExtra(EXTRA_SUCCESS, success)
                 .putExtra(EXTRA_SAVED_PATH, savedPath)
+                .putExtra(EXTRA_ERROR, error)
+                .putExtra(EXTRA_READY, ready)
             context.sendBroadcast(intent)
         }
 
@@ -141,6 +147,12 @@ class CaptureService : Service() {
     private fun startCapture() {
         if (isRunning) return
 
+        if (!CertificateManager.supportsSystemCaInstall()) {
+            AppLog.e(TAG, "Android ${android.os.Build.VERSION.SDK_INT} 不支持系统 CA 注入，拒绝启动抓取")
+            stopSelf()
+            return
+        }
+
         if (!RootInstallHelper.isDeviceRooted()) {
             AppLog.e(TAG, "设备未 Root，无法启动抓取")
             stopSelf()
@@ -171,7 +183,7 @@ class CaptureService : Service() {
                     if (!installed) {
                         AppLog.e(TAG, "CA 证书安装失败")
                         updateNotification("CA 证书安装失败")
-                        stopCapture()
+                        stopCapture(error = "CA 证书安装失败")
                         return@launch
                     }
                     AppLog.i(TAG, "CA 证书安装成功")
@@ -191,7 +203,7 @@ class CaptureService : Service() {
                 if (!started) {
                     AppLog.e(TAG, "代理服务器启动失败")
                     updateNotification("代理服务器启动失败")
-                    stopCapture()
+                    stopCapture(error = "代理服务器启动失败（端口 8080 可能被占用）")
                     return@launch
                 }
 
@@ -201,7 +213,7 @@ class CaptureService : Service() {
                 if (!redirectOk) {
                     AppLog.e(TAG, "iptables 规则设置失败")
                     updateNotification("流量重定向设置失败")
-                    stopCapture()
+                    stopCapture(error = "流量重定向设置失败")
                     return@launch
                 }
 
@@ -212,6 +224,9 @@ class CaptureService : Service() {
                 CaptureOverlayService.show(this@CaptureService)
                 CaptureOverlayService.updateStatus(this@CaptureService, CaptureOverlayService.STATUS_WAITING, "等待游戏数据...")
 
+                // 代理与 iptables 全部就绪后通知 UI 拉起游戏（避免固定延时竞态）
+                broadcastState(this@CaptureService, running = true, ready = true)
+
                 // 启动监控循环
                 startMonitoring()
 
@@ -219,7 +234,7 @@ class CaptureService : Service() {
                 Log.e(TAG, "抓取服务启动异常", e)
                 AppLog.e(TAG, "抓取服务启动异常: ${e.message}")
                 updateNotification("启动异常: ${e.message}")
-                stopCapture(saveData = hasGameData)
+                stopCapture(saveData = hasGameData, error = "启动异常: ${e.message}")
             }
         }
     }
@@ -346,12 +361,12 @@ class CaptureService : Service() {
         }
     }
 
-    private fun stopCapture(saveData: Boolean = false) {
+    private fun stopCapture(saveData: Boolean = false, error: String? = null) {
         if (!isRunning) return
 
         // 立即把状态置为停止并通知界面，避免落盘耗时长导致「停止抓取」按钮卡住
         isRunning = false
-        broadcastState(this, running = false)
+        broadcastState(this, running = false, error = error)
 
         serviceScope.launch {
             if (saveData && hasGameData) {
