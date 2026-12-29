@@ -652,6 +652,7 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
                         )
 
                         val client = okhttp3.OkHttpClient.Builder()
+                            .dns(com.swupdater.network.NetworkUtil.Ipv4PreferredDns())
                             .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                             .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
                             .build()
@@ -724,9 +725,9 @@ class SettingsActivity : androidx.appcompat.app.AppCompatActivity() {
 
         private fun showDownloadChannelDialog(latestVersion: String) {
             val downloadMirrors = listOf(
+                "gh-proxy 加速（推荐）" to "https://gh-proxy.com/https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
                 "GitHub 下载" to "https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
                 "ghgo 加速" to "https://ghgo.xyz/https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
-                "gh-proxy 加速" to "https://gh-proxy.com/https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk",
                 "ghproxy 加速" to "https://mirror.ghproxy.com/https://github.com/michaelggr/SWUpdater/releases/download/v$latestVersion/app-release.apk"
             )
 

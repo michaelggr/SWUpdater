@@ -52,7 +52,7 @@ object DownloadManager {
         OkHttpClient.Builder()
             .dns(NetworkUtil.Ipv4PreferredDns())
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -268,6 +268,18 @@ object DownloadManager {
             AppLog.w(TAG, "下载被协程取消")
         } catch (e: Exception) {
             AppLog.e(TAG, "下载异常: ${e.message}")
+            // 直连 GitHub 资源域名在部分网络下会被限速/污染，自动切换可用镜像
+            if (allowRetry && !isCancelled) {
+                for (fallback in NetworkUtil.fallbackUrls(url)) {
+                    if (isCancelled) break
+                    AppLog.w(TAG, "切换备用下载镜像: ${fallback.substringBefore("/https://")}")
+                    targetFile.delete()
+                    deleteResumeMeta(targetFile)
+                    downloadFile(fallback, targetFile, allowRetry = false)
+                    val state = _progress.value.state
+                    if (state == DownloadState.VERIFIED || state == DownloadState.IDLE) return
+                }
+            }
             if (targetFile.exists() && targetFile.length() == 0L) {
                 targetFile.delete()
             }

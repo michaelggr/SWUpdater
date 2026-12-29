@@ -134,7 +134,11 @@
     <!-- 对话框：Expressive 大圆角 + 动态色 -->
     <style name="ThemeOverlay.SWUpdater.Dialog" parent="ThemeOverlay.Material3Expressive.MaterialAlertDialog">
         <item name="colorSurface">?attr/colorSurfaceContainerHigh</item>
-        <item name="colorOnSurface">?attr/colorOnSurface</item>
+        <!-- 不要在此覆盖 colorOnSurface 为 ?attr/colorOnSurface：
+             自引用属性会在 API 27 等旧版资源解析器上触发
+             "Too many attribute references, stopped at: attr/colorOnSurface"，
+             导致 MaterialAlertDialog 膨胀 TextView 失败，表现为检查更新失败。
+             继承父主题 / Activity 主题中的 colorOnSurface 即可。 -->
         <item name="buttonBarPositiveButtonStyle">@style/Widget.SWUpdater.Button.Tonal</item>
         <item name="buttonBarNegativeButtonStyle">@style/Widget.Material3Expressive.Button.TextButton.Dialog</item>
         <item name="buttonBarNeutralButtonStyle">@style/Widget.Material3Expressive.Button.TextButton.Dialog</item>
